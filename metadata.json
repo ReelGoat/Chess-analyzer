@@ -1,0 +1,6 @@
+{
+  "name": "KnightSight — Chess Game Review & PGN Analysis",
+  "description": "Dark-mode chess game review and PGN analysis workspace with evaluation bar, top-2 engine lines, move quality classification, and ECO opening detection.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
