@@ -1,5 +1,6 @@
 import type { PlayerSummary } from '../types/chess';
 import { CLASSIFICATION_META, SUMMARY_ORDER } from '../utils/classificationMeta';
+import { ClassificationBadge } from './ClassificationBadge';
 
 interface MoveSummaryTableProps {
   white: PlayerSummary;
@@ -37,11 +38,7 @@ export function MoveSummaryTable({ white, black }: MoveSummaryTableProps) {
               <tr key={key} className="hover:bg-white/[0.02]">
                 <td className="py-1.5 pr-2">
                   <span className="inline-flex items-center gap-2">
-                    <span
-                      className={`inline-flex items-center justify-center w-5 h-5 rounded font-mono text-[11px] font-bold shrink-0 ${meta.badgeBg} ${meta.badgeText}`}
-                    >
-                      {meta.symbol}
-                    </span>
+                    <ClassificationBadge classification={key} variant="inline" />
                     <span className="text-[#E4E1D8] font-medium">
                       {meta.label}
                     </span>

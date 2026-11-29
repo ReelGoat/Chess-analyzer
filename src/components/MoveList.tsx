@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { PlyAnalysis } from '../types/chess';
 import { CLASSIFICATION_META } from '../utils/classificationMeta';
+import { ClassificationBadge } from './ClassificationBadge';
 
 interface MoveListProps {
   plies: PlyAnalysis[];
@@ -60,6 +61,7 @@ export function MoveList({
       ply.classification === 'best' ||
       ply.classification === 'inaccuracy' ||
       ply.classification === 'mistake' ||
+      ply.classification === 'miss' ||
       ply.classification === 'blunder' ||
       ply.classification === 'book';
 
@@ -79,12 +81,10 @@ export function MoveList({
       >
         <span className="truncate">{ply.san}</span>
         {showBadge && (
-          <span
-            className={`inline-flex items-center justify-center min-w-[20px] h-[18px] px-1 rounded text-[10px] font-bold shrink-0 ${meta.badgeBg} ${meta.badgeText}`}
-            title={meta.label}
-          >
-            {meta.symbol}
-          </span>
+          <ClassificationBadge
+            classification={ply.classification}
+            variant="inline"
+          />
         )}
       </button>
     );

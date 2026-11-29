@@ -15,9 +15,15 @@ import {
   normalizeFenKey,
   normalizeScoreToWhite,
 } from './chessMath';
-import { analyzeGame, parsePgnGame } from '../services/analyzer';
+import { analyzeGame, detectGameOpenings, parsePgnGame } from '../services/analyzer';
 import { SAMPLE_PGN } from '../data/samplePgn';
 import { explainMoveAsCoach } from './moveCoach';
+import { getOpeningGuide, getVisibleEcoOpening } from './openingGuide';
+import {
+  buildExplorationFromBestMove,
+  buildExplorationStepsFromSan,
+  tryApplyLegalBoardMove,
+} from './exploration';
 
 test('Lichess sigmoid cpToWinPercent returns 50 at 0 cp and is symmetric', () => {
   assert.equal(cpToWinPercent(0), 50);
@@ -36,13 +42,14 @@ test('evalToMoverWinPercent flips perspective correctly for Black', () => {
   assert.equal(evalToMoverWinPercent(10000, 'b', 2), 0);
 });
 
-test('classifyWinPercentLoss assigns all 8 classifications accurately', () => {
+test('classifyWinPercentLoss assigns all 9 classifications accurately', () => {
   assert.equal(classifyWinPercentLoss(15, true, false), 'book');
   assert.equal(classifyWinPercentLoss(0, false, true, true), 'brilliant');
   assert.equal(classifyWinPercentLoss(0, false, true), 'best');
   assert.equal(classifyWinPercentLoss(0.4, false, false), 'best');
   assert.equal(classifyWinPercentLoss(1.5, false, false), 'excellent');
   assert.equal(classifyWinPercentLoss(4.0, false, false), 'good');
+  assert.equal(classifyWinPercentLoss(8.0, false, false, false, true), 'miss');
   assert.equal(classifyWinPercentLoss(8.0, false, false), 'inaccuracy');
   assert.equal(classifyWinPercentLoss(15.0, false, false), 'mistake');
   assert.equal(classifyWinPercentLoss(32.0, false, false), 'blunder');
@@ -236,3 +243,234 @@ test('explainMoveAsCoach generates tailored coaching explanations for brilliant,
   assert.ok(missCoach.body.includes('missed'));
   assert.ok(parsed.moves.length === 33);
 });
+
+test('parsePgnGame parses raw move lists, clock annotations, and UTF-8 BOM cleanly', () => {
+  const rawMovesPgn = '\uFEFF1. e4 e5 2. Nf3 Nc6 3. Bb5 {[%clk 0:09:57]} a6 4. Ba4 Nf6 1/2-1/2';
+  const parsed = parsePgnGame(rawMovesPgn);
+  assert.equal(parsed.moves.length, 8);
+  assert.equal(parsed.moves[4].san, 'Bb5');
+  assert.equal(parsed.result, '1/2-1/2');
+});
+
+test('getOpeningGuide returns opening name, defense name, and player fit across major ECO openings', async () => {
+  const analysis = await analyzeGame(SAMPLE_PGN, { mode: 'browser', depth: 14 });
+  const philidor = getOpeningGuide(analysis.opening, analysis.plies, 6);
+  assert.equal(philidor.eco, 'C41');
+  assert.ok(philidor.openingName.includes('1. e4 e5'));
+  assert.ok(philidor.defenseName.includes('Philidor Defense'));
+  assert.ok(philidor.bestSuitedFor.length > 10);
+  assert.ok(philidor.planSummary.length > 20);
+
+  const najdorf = getOpeningGuide(
+    { eco: 'B90', name: 'Sicilian Defense: Najdorf Variation' },
+    [],
+    0
+  );
+  assert.ok(najdorf.openingName.includes('Sicilian'));
+  assert.ok(najdorf.defenseName.includes('Najdorf'));
+  assert.ok(najdorf.bestSuitedFor.toLowerCase().includes('tactician'));
+
+  const qgd = getOpeningGuide({ eco: 'D30', name: "Queen's Gambit Declined" }, [], 0);
+  assert.ok(qgd.openingName.includes("Queen's Gambit"));
+  assert.ok(qgd.defenseName.length > 5);
+
+  const ruy = getOpeningGuide({ eco: 'C65', name: 'Ruy Lopez: Berlin Defense' }, [], 0);
+  assert.ok(ruy.openingName.includes('Ruy Lopez'));
+  assert.ok(ruy.defenseName.includes('Berlin'));
+
+  const fallback = getOpeningGuide({ eco: 'A00', name: 'Polish Opening' }, [], 0);
+  assert.equal(fallback.openingName, 'Polish Opening');
+  assert.ok(fallback.bestSuitedFor.length > 10);
+});
+
+test('exploration helpers build best-move continuations and validate board piece drops', () => {
+  const startFen = new Chess().fen();
+  const state = buildExplorationFromBestMove(
+    startFen,
+    'e2e4',
+    ['e4', 'e5', 'Nf3', 'Nc6'],
+    0,
+    1,
+    'Best was e4'
+  );
+  assert.ok(state);
+  assert.equal(state.activeStep, 1);
+  assert.equal(state.moves.length, 4);
+  assert.equal(state.moves[0].san, 'e4');
+  assert.equal(state.moves[1].san, 'e5');
+  assert.equal(state.moves[2].san, 'Nf3');
+  assert.equal(state.moves[3].san, 'Nc6');
+
+  const steps = buildExplorationStepsFromSan(startFen, ['d4', 'Nf6', 'INVALID', 'c4'], 6);
+  assert.equal(steps.length, 2);
+  assert.equal(steps[1].san, 'Nf6');
+
+  // Legal move on board
+  const legalDrop = tryApplyLegalBoardMove(startFen, 'g1', 'f3');
+  assert.ok(legalDrop);
+  assert.equal(legalDrop.san, 'Nf3');
+  assert.equal(legalDrop.uci, 'g1f3');
+
+  // Illegal move returns null
+  assert.equal(tryApplyLegalBoardMove(startFen, 'e2', 'e5'), null);
+
+  // Pawn promotion auto-promotes to Queen
+  const promoFen = '4k3/P7/8/8/8/8/8/4K3 w - - 0 1';
+  const promoDrop = tryApplyLegalBoardMove(promoFen, 'a7', 'a8');
+  assert.ok(promoDrop);
+  assert.equal(promoDrop.uci, 'a7a8q');
+  assert.ok(promoDrop.san.startsWith('a8=Q'));
+});
+
+test('detectGameOpenings and getOpeningGuide resolve instantly on ply 1, London 2.Bf4, and Chess.com ECOUrl', async () => {
+  const londonParsed = parsePgnGame('1. d4 d5 2. Bf4 Nf6 3. e3 e6');
+  const londonDetected = detectGameOpenings(londonParsed);
+  assert.equal(londonDetected.opening.eco, 'D02');
+  assert.equal(londonDetected.opening.name, 'London System');
+
+  const chessComParsed = parsePgnGame(
+    '[ECO "C50"]\n[ECOUrl "https://www.chess.com/openings/Italian-Game-Giuoco-Pianissimo-4.O-O"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. O-O'
+  );
+  const chessComDetected = detectGameOpenings(chessComParsed);
+  assert.equal(chessComDetected.opening.eco, 'C53');
+  assert.ok(chessComDetected.opening.name.includes('Italian Game'));
+
+  // Stepping onto ply 1 (1. e4) in SAMPLE_PGN retains the game's Philidor guide instead of generic fallback
+  const analysis = await analyzeGame(SAMPLE_PGN, { mode: 'browser', depth: 14 });
+  const atPly1 = getOpeningGuide(analysis.opening, analysis.plies, 1);
+  assert.equal(atPly1.eco, 'C41');
+  assert.ok(atPly1.defenseName.includes('Philidor'));
+
+  // Exploring a Sicilian move from 1. e4 updates the guide via exploredFen
+  const sicilianChess = new Chess();
+  sicilianChess.move('e4');
+  sicilianChess.move('c5');
+  const explored = getOpeningGuide(analysis.opening, analysis.plies, 1, sicilianChess.fen());
+  assert.equal(explored.eco, 'B20');
+  assert.ok(explored.defenseName.includes('Sicilian'));
+
+  // All 20 legal first moves + ? headers never return Unclassified Opening
+  const firstMoves = new Chess().moves();
+  assert.equal(firstMoves.length, 20);
+  for (const m of firstMoves) {
+    const p = parsePgnGame(`[ECO "?"]\n[Opening "?"]\n\n1. ${m}`);
+    const det = detectGameOpenings(p);
+    assert.notEqual(det.opening.name, 'Unclassified Opening');
+    assert.notEqual(det.opening.name, '?');
+    assert.notEqual(det.opening.eco, '?');
+  }
+});
+
+test('getOpeningGuide and getVisibleEcoOpening analyze openings live in Free Play and divergent branches', async () => {
+  const startFen = new Chess().fen();
+
+  // 1. Free Play (no PGN loaded): 1. e4 -> 1... c5 -> 2. Nf3 d6 3. d4 cxd4 4. Nxd4 h6 (offbeat)
+  const freeSteps = buildExplorationStepsFromSan(
+    startFen,
+    ['e4', 'c5', 'Nf3', 'd6', 'd4', 'cxd4', 'Nxd4', 'h6'],
+    8
+  );
+  assert.equal(freeSteps.length, 8);
+
+  const freePly1Guide = getOpeningGuide(
+    { eco: '', name: '' },
+    [],
+    0,
+    freeSteps[0].fenAfter,
+    {
+      anchorPlyIndex: 0,
+      returnPlyIndex: 0,
+      branchLabel: 'Free Play',
+      baseFen: startFen,
+      moves: freeSteps,
+      activeStep: 1,
+    }
+  );
+  assert.equal(freePly1Guide.eco, 'B00');
+  assert.equal(freePly1Guide.isFreePlay, true);
+  assert.match(freePly1Guide.defenseName, /Awaiting/i);
+
+  const freeOffbeatGuide = getOpeningGuide(
+    { eco: '', name: '' },
+    [],
+    0,
+    freeSteps[7].fenAfter,
+    {
+      anchorPlyIndex: 0,
+      returnPlyIndex: 0,
+      branchLabel: 'Free Play',
+      baseFen: startFen,
+      moves: freeSteps,
+      activeStep: 8,
+    }
+  );
+  assert.equal(freeOffbeatGuide.eco, 'B54');
+  assert.ok(freeOffbeatGuide.defenseName.includes('Sicilian'));
+
+  // 2. Diverging from loaded Philidor game (SAMPLE_PGN) at ply 0 into 1. d4 -> 1... d5 2. Bf4 h6
+  const analysis = await analyzeGame(SAMPLE_PGN, { mode: 'browser', depth: 14 });
+  const londonDivergence = buildExplorationStepsFromSan(
+    startFen,
+    ['d4', 'd5', 'Bf4', 'h6'],
+    4
+  );
+
+  // Even after just 1. d4 (generic), diverging from 1. e4 immediately switches away from Philidor
+  const divMove1 = getOpeningGuide(
+    analysis.opening,
+    analysis.plies,
+    0,
+    londonDivergence[0].fenAfter,
+    {
+      anchorPlyIndex: 0,
+      returnPlyIndex: 0,
+      branchLabel: 'Played d4',
+      baseFen: startFen,
+      moves: londonDivergence,
+      activeStep: 1,
+    }
+  );
+  assert.equal(divMove1.eco, 'A40');
+  assert.equal(divMove1.differsFromGame, true);
+  assert.ok(!divMove1.defenseName.includes('Philidor'));
+
+  // After 2. Bf4 and offbeat 2... h6, retains London System (D02) instead of falling back to Philidor
+  const divLondon = getOpeningGuide(
+    analysis.opening,
+    analysis.plies,
+    0,
+    londonDivergence[3].fenAfter,
+    {
+      anchorPlyIndex: 0,
+      returnPlyIndex: 0,
+      branchLabel: 'Played d4',
+      baseFen: startFen,
+      moves: londonDivergence,
+      activeStep: 4,
+    }
+  );
+  assert.equal(divLondon.eco, 'D02');
+  assert.ok(divLondon.openingName.includes('London System'));
+  assert.equal(divLondon.differsFromGame, true);
+
+  const barBadge = getVisibleEcoOpening(
+    analysis.opening,
+    analysis.plies,
+    0,
+    londonDivergence[3].fenAfter,
+    {
+      anchorPlyIndex: 0,
+      returnPlyIndex: 0,
+      branchLabel: 'Played d4',
+      baseFen: startFen,
+      moves: londonDivergence,
+      activeStep: 4,
+    }
+  );
+  assert.equal(barBadge.eco, 'D02');
+  assert.equal(barBadge.name, 'London System');
+});
+
+
+
+

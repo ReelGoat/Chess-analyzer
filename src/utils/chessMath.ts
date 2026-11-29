@@ -121,13 +121,15 @@ export function classifyWinPercentLoss(
   winPercentLoss: number,
   isBook: boolean,
   playedIsBest: boolean,
-  isSacrifice = false
+  isSacrifice = false,
+  isMiss = false
 ): MoveClassification {
   if (isBook) return 'book';
   if (isSacrifice && (playedIsBest || winPercentLoss <= 2.0)) return 'brilliant';
   if (playedIsBest || winPercentLoss <= 0.5) return 'best';
   if (winPercentLoss <= 2.0) return 'excellent';
   if (winPercentLoss <= 5.0) return 'good';
+  if (isMiss) return 'miss';
   if (winPercentLoss <= 10.0) return 'inaccuracy';
   if (winPercentLoss <= 20.0) return 'mistake';
   return 'blunder';
@@ -237,6 +239,7 @@ export function createEmptyClassificationCounts(): ClassificationCounts {
     good: 0,
     inaccuracy: 0,
     mistake: 0,
+    miss: 0,
     blunder: 0,
   };
 }

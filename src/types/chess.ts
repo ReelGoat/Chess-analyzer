@@ -6,6 +6,7 @@ export type MoveClassification =
   | 'good'
   | 'inaccuracy'
   | 'mistake'
+  | 'miss'
   | 'blunder';
 
 export interface EngineLine {
@@ -19,6 +20,7 @@ export interface EngineLine {
   /** Mate in N moves normalized to White's perspective (+ = White mates, - = Black mates). */
   mate?: number;
   pvSan: string[];
+  depth?: number;
 }
 
 export interface EcoOpening {
@@ -37,6 +39,10 @@ export interface PlyAnalysis {
   to: string;
   fenBefore: string;
   fenAfter: string;
+  /** Evaluation before the played move, normalized to White's perspective. */
+  evalBeforeCp?: number;
+  /** Mate score before the played move, normalized to White's perspective. */
+  evalBeforeMate?: number;
   /** Evaluation after the played move, normalized to White's perspective. */
   evalCp: number;
   /** Mate score after the played move, normalized to White's perspective. */
@@ -82,6 +88,7 @@ export interface GameAnalysisResult {
   };
   plies: PlyAnalysis[];
   engineSource: 'stockfish' | 'heuristic' | 'local-api';
+  engineName?: string;
   depth: number;
 }
 

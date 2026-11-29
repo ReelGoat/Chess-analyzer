@@ -43,7 +43,10 @@ export function UiSettingsPanel({
   const toggleRows: Array<{
     key:
       | 'showBestMoveArrow'
+      | 'showBoardBadges'
       | 'showCoachBox'
+      | 'showOpeningBox'
+      | 'soundEnabled'
       | 'showEvalBar'
       | 'showCoordinates'
       | 'showTopLines'
@@ -57,9 +60,24 @@ export function UiSettingsPanel({
       description: 'Draw engine best-move arrows directly on the chessboard',
     },
     {
+      key: 'showBoardBadges',
+      label: 'Board Move Logos',
+      description: 'Show Brilliant, Best, Inaccuracy, Miss & Blunder icons on pieces',
+    },
+    {
       key: 'showCoachBox',
-      label: 'Move Coach Description',
-      description: 'Explain why each move is brilliant, best, a miss, or a blunder',
+      label: 'Move Coach Explanation',
+      description: 'Chess.com-style Coach explaining why each move works or fails',
+    },
+    {
+      key: 'showOpeningBox',
+      label: 'Opening & Defense Guide',
+      description: 'Display opening name, defense name, and who the setup suits',
+    },
+    {
+      key: 'soundEnabled',
+      label: 'Classic Move Sounds',
+      description: 'Play wooden piece tap, capture, castle, and check sounds',
     },
     {
       key: 'showEvalBar',
@@ -213,6 +231,40 @@ export function UiSettingsPanel({
                   onClick={() => update('boardSide', side)}
                   aria-pressed={active}
                   data-testid={`board-side-${side}`}
+                  className={`py-1.5 px-2 rounded text-xs font-medium transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-[#33312B] text-white'
+                      : 'text-[#9C9990] hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Engine Search Depth */}
+        <div className="flex flex-col gap-2">
+          <span className="text-xs font-semibold text-[#C8C5BC]">
+            Stockfish 19 NNUE Depth
+          </span>
+          <div className="grid grid-cols-3 gap-1 p-1 rounded bg-[#181714] border border-white/8">
+            {(
+              [
+                [14, 'Fast (d14)'],
+                [16, 'Deep (d16)'],
+                [18, 'Master (d18)'],
+              ] as Array<[14 | 16 | 18, string]>
+            ).map(([depthVal, label]) => {
+              const active = settings.engineDepth === depthVal;
+              return (
+                <button
+                  key={depthVal}
+                  type="button"
+                  onClick={() => update('engineDepth', depthVal)}
+                  aria-pressed={active}
+                  data-testid={`engine-depth-${depthVal}`}
                   className={`py-1.5 px-2 rounded text-xs font-medium transition-colors whitespace-nowrap ${
                     active
                       ? 'bg-[#33312B] text-white'

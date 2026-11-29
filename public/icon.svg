@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="96" fill="#161512" />
+  <rect x="32" y="32" width="448" height="448" rx="76" fill="#22211E" stroke="#34322C" stroke-width="4" />
+  <!-- Vertical eval bar motif on the left -->
+  <rect x="86" y="108" width="28" height="296" rx="6" fill="#2F2D28" />
+  <rect x="86" y="216" width="28" height="188" rx="6" fill="#81B64C" />
+  <!-- Stylized chess knight silhouette -->
+  <path
+    d="M354 388H170v-32c0-18 14-30 34-44 26-18 52-40 58-76-18 6-42 12-62 6-14-4-22-16-20-32 4-28 24-56 48-76l-8-26 32 14c12-4 24-6 36-6 58 0 100 44 104 114 4 64-12 110-38 158z"
+    fill="#EFECE4"
+  />
+  <circle cx="242" cy="180" r="10" fill="#161512" />
+  <!-- Brilliant / best-move star accent -->
+  <path
+    d="M382 114l9 22 22 9-22 9-9 22-9-22-22-9 22-9 9-22z"
+    fill="#81B64C"
+  />
+</svg>

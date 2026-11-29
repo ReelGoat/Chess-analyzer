@@ -21,7 +21,7 @@ import {
 } from '../utils/chessMath';
 
 export const DEFAULT_LOCAL_API_URL = 'http://localhost:8000/analyze';
-export const DEFAULT_ANALYSIS_DEPTH = 14;
+export const DEFAULT_ANALYSIS_DEPTH = 16;
 
 export interface ParsedPgnGame {
   headers: Record<string, string>;
@@ -45,7 +45,7 @@ export interface ParsedPgnGame {
  * before/after FEN, SAN, and UCI coordinates.
  */
 export function parsePgnGame(pgnText: string): ParsedPgnGame {
-  const trimmed = pgnText.trim();
+  const trimmed = pgnText.replace(/^\uFEFF/, '').trim();
   if (!trimmed) {
     throw new Error('PGN input is empty. Paste a valid PGN game to analyze.');
   }
@@ -182,6 +182,7 @@ function parseUciInfoLine(
       cp,
       mate,
       pvSan,
+      depth,
     },
   };
 }
@@ -200,9 +201,18 @@ async function createStockfishWorkerHandle(): Promise<UciEngineHandle | null> {
     typeof WebAssembly.validate === 'function' &&
     WebAssembly.validate(Uint8Array.of(0x0, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00));
 
+  const baseUrl =
+    (typeof import.meta !== 'undefined' &&
+      (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL) ||
+    '/';
+  const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+
   const workerPaths = wasmSupported
-    ? ['/stockfish/stockfish.wasm.js', '/stockfish/stockfish.js']
-    : ['/stockfish/stockfish.js'];
+    ? [
+        `${normalizedBase}stockfish/stockfish-19-lite-single.js`,
+        `${normalizedBase}stockfish/stockfish-19-asm.js`,
+      ]
+    : [`${normalizedBase}stockfish/stockfish-19-asm.js`];
 
   for (const workerUrl of workerPaths) {
     const handle = await tryInitWorker(workerUrl);
@@ -231,7 +241,7 @@ function tryInitWorker(workerUrl: string): Promise<UciEngineHandle | null> {
         worker.terminate();
         resolve(null);
       }
-    }, 2000);
+    }, 10000);
 
     worker.onerror = () => {
       if (!settled) {
@@ -243,8 +253,9 @@ function tryInitWorker(workerUrl: string): Promise<UciEngineHandle | null> {
     };
 
     worker.onmessage = (event: MessageEvent) => {
-      const msg = String(event.data ?? '');
+      const msg = String(event.data ?? '').trim();
       if (!settled && msg === 'uciok') {
+        worker.postMessage('setoption name Hash value 32');
         worker.postMessage('setoption name MultiPV value 2');
         worker.postMessage('isready');
         return;
@@ -337,7 +348,10 @@ function tryInitWorker(workerUrl: string): Promise<UciEngineHandle | null> {
 
             signal?.addEventListener('abort', onAbort, { once: true });
 
-            // Cap per-position Stockfish search time at 240ms so full games complete in ~4-6s
+            // Scale per-position Stockfish 19 NNUE search budget to target depth
+            const softStopMs = depth >= 18 ? 1200 : depth >= 16 ? 700 : 420;
+            const hardTimeoutMs = softStopMs + 1100;
+
             const softStopTimer = setTimeout(() => {
               if (!done) {
                 try {
@@ -346,11 +360,11 @@ function tryInitWorker(workerUrl: string): Promise<UciEngineHandle | null> {
                   finish();
                 }
               }
-            }, 240);
+            }, softStopMs);
 
             const hardTimeoutTimer = setTimeout(() => {
               finish();
-            }, 600);
+            }, hardTimeoutMs);
 
             currentListener = (msg: string) => {
               if (msg.startsWith('info ')) {
@@ -437,7 +451,7 @@ export async function analyzeGame(
   const fensToEval = [parsed.initialFen, ...parsed.moves.map((m) => m.fenAfter)];
   const totalPositions = fensToEval.length;
 
-  options.onProgress?.(0, totalPositions, 'Initializing chess engine...');
+  options.onProgress?.(0, totalPositions, 'Initializing Stockfish 19 NNUE...');
 
   const workerHandle = await createStockfishWorkerHandle();
   const engineSource: 'stockfish' | 'heuristic' = workerHandle ? 'stockfish' : 'heuristic';
@@ -473,7 +487,7 @@ export async function analyzeGame(
         i + 1,
         totalPositions,
         workerHandle
-          ? `Evaluating ply ${i}/${totalPositions - 1} (Stockfish d${depth})`
+          ? `Stockfish 19 NNUE · ply ${i}/${totalPositions - 1} (d${depth})`
           : `Evaluating ply ${i}/${totalPositions - 1}`
       );
     }
@@ -482,6 +496,190 @@ export async function analyzeGame(
   }
 
   return buildGameAnalysisResult(parsed, evalCache, engineSource, depth);
+}
+
+export interface LivePositionEvalResult {
+  cp: number;
+  mate?: number;
+  topLines: EngineLine[];
+  engineSource: 'stockfish' | 'heuristic';
+  engineName: string;
+  depth: number;
+}
+
+let sharedLiveWorkerPromise: Promise<UciEngineHandle | null> | null = null;
+let liveEvalQueue: Promise<void> = Promise.resolve();
+
+function getSharedLiveWorker(): Promise<UciEngineHandle | null> {
+  if (!sharedLiveWorkerPromise) {
+    sharedLiveWorkerPromise = createStockfishWorkerHandle();
+  }
+  return sharedLiveWorkerPromise;
+}
+
+/**
+ * Evaluates a single board FEN for interactive variation exploration using a
+ * lazily-cached Stockfish 19 NNUE worker (or heuristic fallback if workers are unavailable).
+ */
+export function evaluatePositionLive(
+  fen: string,
+  depth = DEFAULT_ANALYSIS_DEPTH,
+  signal?: AbortSignal
+): Promise<LivePositionEvalResult> {
+  const chess = new Chess(fen);
+  if (chess.isGameOver()) {
+    const terminal = evaluatePositionHeuristic(fen, 1);
+    return Promise.resolve({
+      ...terminal,
+      engineSource: 'heuristic',
+      engineName: 'Terminal Position',
+      depth: 1,
+    });
+  }
+
+  const run = async (): Promise<LivePositionEvalResult> => {
+    if (signal?.aborted) {
+      throw new DOMException('Analysis aborted', 'AbortError');
+    }
+
+    const handle = await getSharedLiveWorker();
+    if (signal?.aborted) {
+      throw new DOMException('Analysis aborted', 'AbortError');
+    }
+
+    if (!handle) {
+      const heuristic = evaluatePositionHeuristic(fen, 2);
+      return {
+        ...heuristic,
+        engineSource: 'heuristic',
+        engineName: 'Browser Tactical Engine',
+        depth: 2,
+      };
+    }
+
+    try {
+      const result = await handle.evaluate(fen, depth, signal);
+      return {
+        ...result,
+        engineSource: 'stockfish',
+        engineName: 'Stockfish 19 NNUE',
+        depth: result.topLines[0]?.depth ?? depth,
+      };
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw err;
+      }
+      // Dispose broken worker so next request spawns a clean instance
+      handle.dispose();
+      sharedLiveWorkerPromise = null;
+      const heuristic = evaluatePositionHeuristic(fen, 2);
+      return {
+        ...heuristic,
+        engineSource: 'heuristic',
+        engineName: 'Browser Tactical Engine',
+        depth: 2,
+      };
+    }
+  };
+
+  const chained = liveEvalQueue.then(run, run);
+  liveEvalQueue = chained.then(
+    () => undefined,
+    () => undefined
+  );
+  return chained;
+}
+
+const GENERIC_OPENING_ECOS = new Set(['A00', 'A40', 'B00', 'C20', 'C40', 'D00']);
+
+function cleanPgnHeader(val?: string): string | undefined {
+  const trimmed = val?.trim();
+  if (!trimmed || trimmed === '?' || trimmed === '-') return undefined;
+  return trimmed;
+}
+
+function parseOpeningFromEcoUrl(ecoUrl?: string): string | undefined {
+  if (!ecoUrl) return undefined;
+  const idx = ecoUrl.indexOf('/openings/');
+  if (idx === -1) return undefined;
+  const slug = ecoUrl.slice(idx + '/openings/'.length).split(/[?#]/)[0];
+  if (!slug) return undefined;
+  const cleanSlug = slug.replace(/-\d+\.{1,3}[A-Za-z0-9+#=-].*$/, '');
+  const words = cleanSlug.replace(/[-_]+/g, ' ').trim();
+  return words || undefined;
+}
+
+function inferOpeningFromFirstMove(parsed: ParsedPgnGame): EcoOpening {
+  const w1 = parsed.moves[0]?.san;
+  if (w1 === 'e4') return { eco: 'B00', name: "King's Pawn Opening" };
+  if (w1 === 'd4') return { eco: 'A40', name: "Queen's Pawn Game" };
+  if (w1 === 'c4') return { eco: 'A10', name: 'English Opening' };
+  if (w1 === 'Nf3') return { eco: 'A04', name: 'Reti Opening' };
+  if (w1 === 'f4') return { eco: 'A02', name: 'Bird Opening' };
+  if (w1 === 'b3') return { eco: 'A01', name: 'Nimzo-Larsen Attack' };
+  if (w1 === 'g3') return { eco: 'A00', name: 'Hungarian Opening' };
+  if (w1 === 'b4') return { eco: 'A00', name: 'Sokolsky Opening' };
+  if (w1 === 'Nc3') return { eco: 'A00', name: 'Van Geet Opening' };
+  if (w1 === 'e3') return { eco: 'A00', name: "Van't Kruijs Opening" };
+  if (w1 === 'd3') return { eco: 'A00', name: 'Mieses Opening' };
+  if (w1 === 'c3') return { eco: 'A00', name: 'Saragossa Opening' };
+  if (w1) return { eco: 'A00', name: `Irregular Opening (1. ${w1})` };
+  return { eco: 'A00', name: 'Starting Position' };
+}
+
+/**
+ * Synchronously resolves the game's ECO opening and per-ply ECO milestones
+ * using normalized FEN matching plus PGN Opening / ECOUrl headers.
+ */
+export function detectGameOpenings(parsed: ParsedPgnGame): {
+  opening: EcoOpening;
+  lastBookPly: number;
+  plyOpenings: Map<number, EcoOpening>;
+} {
+  let detectedOpening: EcoOpening | undefined = lookupEcoOpening(parsed.initialFen);
+  let lastBookPly = 0;
+  const plyOpenings = new Map<number, EcoOpening>();
+
+  for (const m of parsed.moves) {
+    const match = lookupEcoOpening(m.fenAfter);
+    if (match) {
+      detectedOpening = match;
+      lastBookPly = m.ply;
+      plyOpenings.set(m.ply, match);
+    }
+  }
+
+  const headerOpening =
+    cleanPgnHeader(parsed.headers.Opening) ||
+    parseOpeningFromEcoUrl(parsed.headers.ECOUrl);
+  const headerEco = cleanPgnHeader(parsed.headers.ECO);
+
+  const isCustomStartingFen =
+    Boolean(parsed.headers.FEN) &&
+    !parsed.initialFen.startsWith('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR ');
+
+  let opening: EcoOpening;
+  if (
+    headerOpening &&
+    (!detectedOpening || GENERIC_OPENING_ECOS.has(detectedOpening.eco))
+  ) {
+    opening = {
+      eco: headerEco || detectedOpening?.eco || 'A00',
+      name: headerOpening,
+    };
+  } else if (detectedOpening) {
+    opening = detectedOpening;
+  } else if (isCustomStartingFen) {
+    opening = {
+      eco: headerEco || 'A00',
+      name: headerOpening || 'Custom Position',
+    };
+  } else {
+    opening = inferOpeningFromFirstMove(parsed);
+    if (headerEco) opening = { ...opening, eco: headerEco };
+  }
+
+  return { opening, lastBookPly, plyOpenings };
 }
 
 /**
@@ -499,24 +697,7 @@ export function buildGameAnalysisResult(
     topLines: [],
   };
 
-  // Detect ECO opening matches along the game line
-  let detectedOpening: EcoOpening | undefined;
-  let lastBookPly = 0;
-  const plyOpenings = new Map<number, EcoOpening>();
-
-  for (const m of parsed.moves) {
-    const match = lookupEcoOpening(m.fenAfter);
-    if (match) {
-      detectedOpening = match;
-      lastBookPly = m.ply;
-      plyOpenings.set(m.ply, match);
-    }
-  }
-
-  const opening: EcoOpening = detectedOpening ?? {
-    eco: parsed.headers.ECO || 'A00',
-    name: parsed.headers.Opening || 'Unclassified Opening',
-  };
+  const { opening, lastBookPly, plyOpenings } = detectGameOpenings(parsed);
 
   const whiteCounts = createEmptyClassificationCounts();
   const blackCounts = createEmptyClassificationCounts();
@@ -555,11 +736,25 @@ export function buildGameAnalysisResult(
       isBook
     );
 
+    const missedMate =
+      evalBefore.mate !== undefined &&
+      ((m.color === 'w' && evalBefore.mate > 0) ||
+        (m.color === 'b' && evalBefore.mate < 0)) &&
+      !(evalAfter.mate !== undefined &&
+        ((m.color === 'w' && evalAfter.mate > 0) ||
+          (m.color === 'b' && evalAfter.mate < 0)));
+    const isMiss =
+      !isBook &&
+      !playedIsBest &&
+      rawLoss > 5.0 &&
+      (missedMate || (winPercentBefore >= 75 && winPercentAfter >= 50));
+
     const classification = classifyWinPercentLoss(
       rawLoss,
       isBook,
       playedIsBest,
-      isSacrifice
+      isSacrifice,
+      isMiss
     );
 
     if (m.color === 'w') {
@@ -580,6 +775,8 @@ export function buildGameAnalysisResult(
       to: m.to,
       fenBefore: m.fenBefore,
       fenAfter: m.fenAfter,
+      evalBeforeCp: evalBefore.cp,
+      evalBeforeMate: evalBefore.mate,
       evalCp: evalAfter.cp,
       evalMate: evalAfter.mate,
       winPercentBefore,
@@ -595,6 +792,16 @@ export function buildGameAnalysisResult(
       opening: plyOpenings.get(m.ply),
     };
   });
+
+  const reachedDepths = plies
+    .map((p) => p.topLinesBefore[0]?.depth ?? 0)
+    .filter((d) => d > 0);
+  const effectiveDepth =
+    reachedDepths.length > 0
+      ? Math.round(
+          reachedDepths.reduce((acc, d) => acc + d, 0) / reachedDepths.length
+        )
+      : depth;
 
   return {
     headers: parsed.headers,
@@ -616,6 +823,12 @@ export function buildGameAnalysisResult(
     initialEval,
     plies,
     engineSource,
-    depth,
+    engineName:
+      engineSource === 'stockfish'
+        ? 'Stockfish 19 NNUE'
+        : engineSource === 'local-api'
+          ? 'Local Stockfish API'
+          : 'Browser Tactical Engine',
+    depth: engineSource === 'stockfish' ? Math.max(1, effectiveDepth) : depth,
   };
 }

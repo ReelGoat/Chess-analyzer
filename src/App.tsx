@@ -1,25 +1,69 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SlidersHorizontal } from 'lucide-react';
-import { BoardPanel } from './components/BoardPanel';
+import { ClipboardPaste, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import {
+  BoardPanel,
+  type ExplorationBoardOverride,
+} from './components/BoardPanel';
 import { CoachBox } from './components/CoachBox';
 import { MoveList } from './components/MoveList';
 import { MoveSummaryTable } from './components/MoveSummaryTable';
+import { OpeningInfoBox } from './components/OpeningInfoBox';
 import { PgnPanel } from './components/PgnPanel';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { TopLinesBanner } from './components/TopLinesBanner';
 import { UiSettingsPanel } from './components/UiSettingsPanel';
-import { SAMPLE_PGN } from './data/samplePgn';
-import { analyzeGame, parsePgnGame } from './services/analyzer';
-import type { EngineMode, GameAnalysisResult } from './types/chess';
+import {
+  analyzeGame,
+  detectGameOpenings,
+  evaluatePositionLive,
+  parsePgnGame,
+  type LivePositionEvalResult,
+} from './services/analyzer';
+import type { EngineLine, GameAnalysisResult } from './types/chess';
 import {
   loadUiSettings,
   saveUiSettings,
   type UiSettings,
 } from './types/uiSettings';
 import { createEmptyClassificationCounts } from './utils/chessMath';
+import { playChessMoveSound } from './utils/chessSounds';
+import {
+  buildExplorationFromBestMove,
+  buildExplorationStepsFromSan,
+  tryApplyLegalBoardMove,
+  type ExplorationState,
+} from './utils/exploration';
+
+const STARTING_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+const EMPTY_BOARD_ANALYSIS: GameAnalysisResult = {
+  headers: {},
+  result: '*',
+  white: {
+    name: 'White',
+    accuracy: 0,
+    counts: createEmptyClassificationCounts(),
+  },
+  black: {
+    name: 'Black',
+    accuracy: 0,
+    counts: createEmptyClassificationCounts(),
+  },
+  opening: {
+    eco: '',
+    name: '',
+  },
+  initialFen: STARTING_FEN,
+  initialEval: { cp: 20, topLines: [] },
+  plies: [],
+  engineSource: 'stockfish',
+  depth: 14,
+};
 
 function createSkeletonAnalysis(pgnText: string): GameAnalysisResult | null {
   try {
     const parsed = parsePgnGame(pgnText);
+    const { opening, lastBookPly, plyOpenings } = detectGameOpenings(parsed);
     return {
       headers: parsed.headers,
       result: parsed.result,
@@ -35,10 +79,7 @@ function createSkeletonAnalysis(pgnText: string): GameAnalysisResult | null {
         accuracy: 0,
         counts: createEmptyClassificationCounts(),
       },
-      opening: {
-        eco: parsed.headers.ECO || 'A00',
-        name: parsed.headers.Opening || 'Analyzing opening...',
-      },
+      opening,
       initialFen: parsed.initialFen,
       initialEval: { cp: 20, topLines: [] },
       plies: parsed.moves.map((m) => ({
@@ -55,16 +96,17 @@ function createSkeletonAnalysis(pgnText: string): GameAnalysisResult | null {
         winPercentBefore: 50,
         winPercentAfter: 50,
         winPercentLoss: 0,
-        classification: 'good',
+        classification: m.ply <= lastBookPly ? 'book' : 'good',
         bestMoveSan: m.san,
         bestMoveUci: m.uci,
         bestMoveFrom: m.from,
         bestMoveTo: m.to,
         topLinesBefore: [],
         topLinesAfter: [],
+        opening: plyOpenings.get(m.ply),
       })),
-      engineSource: 'heuristic',
-      depth: 14,
+      engineSource: 'stockfish',
+      depth: 16,
     };
   } catch {
     return null;
@@ -72,16 +114,13 @@ function createSkeletonAnalysis(pgnText: string): GameAnalysisResult | null {
 }
 
 export default function App() {
-  const [pgnInput, setPgnInput] = useState<string>(SAMPLE_PGN);
-  const [isPgnOpen, setIsPgnOpen] = useState<boolean>(false);
-  const [engineMode, setEngineMode] = useState<EngineMode>('browser');
+  const [pgnInput, setPgnInput] = useState<string>('');
+  const [isPgnOpen, setIsPgnOpen] = useState<boolean>(true);
   const [uiSettings, setUiSettings] = useState<UiSettings>(() =>
     loadUiSettings()
   );
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
-  const [analysis, setAnalysis] = useState<GameAnalysisResult | null>(() =>
-    createSkeletonAnalysis(SAMPLE_PGN)
-  );
+  const [analysis, setAnalysis] = useState<GameAnalysisResult | null>(null);
   const [currentPlyIndex, setCurrentPlyIndex] = useState<number>(0);
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -92,8 +131,24 @@ export default function App() {
     statusText?: string;
   }>({ completed: 0, total: 0 });
   const [error, setError] = useState<string | null>(null);
+  const [exploration, setExploration] = useState<ExplorationState | null>(null);
+  const [liveEval, setLiveEval] = useState<LivePositionEvalResult | null>(null);
+  const [isEvaluatingLive, setIsEvaluatingLive] = useState<boolean>(false);
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const liveEvalAbortRef = useRef<AbortController | null>(null);
+  const liveEvalCacheRef = useRef<Map<string, LivePositionEvalResult>>(new Map());
+  const lastSoundPlyRef = useRef<{ ply: number; pliesLen: number }>({
+    ply: 0,
+    pliesLen: 0,
+  });
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+      liveEvalAbortRef.current?.abort();
+    };
+  }, []);
 
   const handleUiSettingsChange = useCallback((next: UiSettings) => {
     setUiSettings(next);
@@ -108,30 +163,56 @@ export default function App() {
     });
   }, []);
 
+  const handleToggleSound = useCallback(() => {
+    setUiSettings((prev) => {
+      const next = { ...prev, soundEnabled: !prev.soundEnabled };
+      saveUiSettings(next);
+      return next;
+    });
+  }, []);
+
   const runAnalysis = useCallback(
-    async (textToAnalyze: string, modeOverride?: EngineMode) => {
+    async (textToAnalyze: string) => {
       abortControllerRef.current?.abort();
+      liveEvalAbortRef.current?.abort();
+      liveEvalCacheRef.current.clear();
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
       setIsPlaying(false);
+      setExploration(null);
+      setLiveEval(null);
+      setIsEvaluatingLive(false);
       setError(null);
 
       try {
         parsePgnGame(textToAnalyze);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Invalid PGN input.');
+        setIsPgnOpen(true);
         setIsAnalyzing(false);
         return;
       }
 
+      const skeleton = createSkeletonAnalysis(textToAnalyze);
+      if (skeleton) {
+        lastSoundPlyRef.current = { ply: 0, pliesLen: skeleton.plies.length };
+        setAnalysis(skeleton);
+        setCurrentPlyIndex(0);
+        setIsPgnOpen(false);
+      }
+
       setIsAnalyzing(true);
-      setProgress({ completed: 0, total: 1, statusText: 'Preparing analysis...' });
+      setProgress({
+        completed: 0,
+        total: 1,
+        statusText: 'Loading Stockfish 19 NNUE engine...',
+      });
 
       try {
         const result = await analyzeGame(textToAnalyze, {
-          mode: modeOverride ?? engineMode,
-          depth: 14,
+          mode: 'browser',
+          depth: uiSettings.engineDepth,
           signal: controller.signal,
           onProgress: (completed, total, statusText) => {
             setProgress({ completed, total, statusText });
@@ -150,23 +231,40 @@ export default function App() {
         setError(
           err instanceof Error ? err.message : 'Failed to analyze the PGN game.'
         );
+        setIsPgnOpen(true);
       } finally {
         if (abortControllerRef.current === controller) {
           setIsAnalyzing(false);
         }
       }
     },
-    [engineMode]
+    [uiSettings.engineDepth]
   );
 
-  // Run initial analysis for the preloaded sample PGN on mount
+  // Global paste listener so pasting a PGN anywhere on the page loads & analyzes it
   useEffect(() => {
-    void runAnalysis(SAMPLE_PGN, 'browser');
-    return () => {
-      abortControllerRef.current?.abort();
+    const onWindowPaste = (e: ClipboardEvent) => {
+      if (isSettingsOpen) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'textarea' || tag === 'input' || tag === 'select') {
+        return;
+      }
+      const pasted = e.clipboardData?.getData('text') ?? '';
+      if (!pasted.trim()) return;
+      try {
+        parsePgnGame(pasted);
+        e.preventDefault();
+        setPgnInput(pasted);
+        void runAnalysis(pasted);
+      } catch {
+        // Ignore arbitrary non-PGN text pasted outside the textarea
+      }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+
+    window.addEventListener('paste', onWindowPaste);
+    return () => window.removeEventListener('paste', onWindowPaste);
+  }, [isSettingsOpen, runAnalysis]);
 
   // Auto-step playback interval
   useEffect(() => {
@@ -190,7 +288,103 @@ export default function App() {
     return () => clearInterval(timer);
   }, [isPlaying, analysis, currentPlyIndex]);
 
-  // Keyboard navigation (Left/Right arrows, Home/End, Space, F, A)
+  const activeExplorationStep = useMemo(() => {
+    if (!exploration || exploration.activeStep <= 0) return undefined;
+    return exploration.moves[exploration.activeStep - 1];
+  }, [exploration]);
+
+  const exploredFen = useMemo(() => {
+    if (!exploration) return undefined;
+    return activeExplorationStep
+      ? activeExplorationStep.fenAfter
+      : exploration.baseFen;
+  }, [exploration, activeExplorationStep]);
+
+  // Live Stockfish 19 NNUE evaluation whenever user steps or plays inside an explored line
+  useEffect(() => {
+    liveEvalAbortRef.current?.abort();
+    if (!exploredFen) {
+      setLiveEval(null);
+      setIsEvaluatingLive(false);
+      return;
+    }
+
+    const cacheKey = `${exploredFen}|d${uiSettings.engineDepth}`;
+    const cached = liveEvalCacheRef.current.get(cacheKey);
+    if (cached) {
+      setLiveEval(cached);
+      setIsEvaluatingLive(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    liveEvalAbortRef.current = controller;
+    setIsEvaluatingLive(true);
+
+    evaluatePositionLive(exploredFen, uiSettings.engineDepth, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        liveEvalCacheRef.current.set(cacheKey, res);
+        setLiveEval(res);
+        setIsEvaluatingLive(false);
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setIsEvaluatingLive(false);
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [exploredFen, uiSettings.engineDepth]);
+
+  const activePly = useMemo(() => {
+    if (!analysis || currentPlyIndex === 0) return undefined;
+    return analysis.plies[currentPlyIndex - 1];
+  }, [analysis, currentPlyIndex]);
+
+  const currentTopLines = useMemo(() => {
+    if (!analysis) return [];
+    if (currentPlyIndex === 0) return analysis.initialEval.topLines;
+    return activePly?.topLinesAfter ?? [];
+  }, [analysis, currentPlyIndex, activePly]);
+
+  const handleExitExploration = useCallback(() => {
+    liveEvalAbortRef.current?.abort();
+    if (exploration) {
+      lastSoundPlyRef.current = {
+        ply: exploration.returnPlyIndex,
+        pliesLen: analysis?.plies.length ?? 0,
+      };
+      setCurrentPlyIndex(exploration.returnPlyIndex);
+    }
+    setExploration(null);
+    setLiveEval(null);
+    setIsEvaluatingLive(false);
+  }, [exploration, analysis]);
+
+  const handleGoToExplorationStep = useCallback(
+    (step: number) => {
+      if (!exploration) return;
+      const clamped = Math.max(0, Math.min(exploration.moves.length, step));
+      if (clamped !== exploration.activeStep && clamped > 0 && uiSettings.soundEnabled) {
+        const moved = exploration.moves[clamped - 1];
+        if (moved) playChessMoveSound(moved.san);
+      }
+      setExploration({ ...exploration, activeStep: clamped });
+    },
+    [exploration, uiSettings.soundEnabled]
+  );
+
+  const handleStepExploration = useCallback(
+    (delta: number) => {
+      if (!exploration) return;
+      handleGoToExplorationStep(exploration.activeStep + delta);
+    },
+    [exploration, handleGoToExplorationStep]
+  );
+
+  // Keyboard navigation (Left/Right arrows, Home/End, Space, Escape, F, A, M)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -199,6 +393,52 @@ export default function App() {
         return;
       }
       if (isSettingsOpen) return;
+      if (!analysis && !exploration) return;
+
+      if (exploration) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          handleExitExploration();
+          return;
+        }
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          handleStepExploration(-1);
+          return;
+        }
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          handleStepExploration(1);
+          return;
+        }
+        if (e.key === 'Home') {
+          e.preventDefault();
+          handleGoToExplorationStep(0);
+          return;
+        }
+        if (e.key === 'End') {
+          e.preventDefault();
+          handleGoToExplorationStep(exploration.moves.length);
+          return;
+        }
+      }
+
+      if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        setOrientation((prev) => (prev === 'white' ? 'black' : 'white'));
+        return;
+      }
+      if (e.key === 'a' || e.key === 'A') {
+        e.preventDefault();
+        handleToggleBestArrow();
+        return;
+      }
+      if (e.key === 'm' || e.key === 'M') {
+        e.preventDefault();
+        handleToggleSound();
+        return;
+      }
+
       if (!analysis) return;
       const total = analysis.plies.length;
 
@@ -226,59 +466,244 @@ export default function App() {
           }
           return !prev;
         });
-      } else if (e.key === 'f' || e.key === 'F') {
-        e.preventDefault();
-        setOrientation((prev) => (prev === 'white' ? 'black' : 'white'));
-      } else if (e.key === 'a' || e.key === 'A') {
-        e.preventDefault();
-        handleToggleBestArrow();
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [analysis, currentPlyIndex, isSettingsOpen, handleToggleBestArrow]);
+  }, [
+    analysis,
+    currentPlyIndex,
+    isSettingsOpen,
+    exploration,
+    handleExitExploration,
+    handleStepExploration,
+    handleGoToExplorationStep,
+    handleToggleBestArrow,
+    handleToggleSound,
+  ]);
 
-  const activePly = useMemo(() => {
-    if (!analysis || currentPlyIndex === 0) return undefined;
-    return analysis.plies[currentPlyIndex - 1];
-  }, [analysis, currentPlyIndex]);
-
-  const currentTopLines = useMemo(() => {
-    if (!analysis) return [];
-    if (currentPlyIndex === 0) return analysis.initialEval.topLines;
-    return activePly?.topLinesAfter ?? [];
-  }, [analysis, currentPlyIndex, activePly]);
+  // Play classic wooden piece sound whenever stepping onto a game move
+  useEffect(() => {
+    if (!analysis || exploration) {
+      if (!analysis) lastSoundPlyRef.current = { ply: 0, pliesLen: 0 };
+      return;
+    }
+    const prev = lastSoundPlyRef.current;
+    const plyChanged = prev.ply !== currentPlyIndex || prev.pliesLen !== analysis.plies.length;
+    lastSoundPlyRef.current = {
+      ply: currentPlyIndex,
+      pliesLen: analysis.plies.length,
+    };
+    if (!plyChanged || currentPlyIndex <= 0 || !uiSettings.soundEnabled) {
+      return;
+    }
+    const movedPly = analysis.plies[currentPlyIndex - 1];
+    if (movedPly) {
+      playChessMoveSound(movedPly.san);
+    }
+  }, [analysis, exploration, currentPlyIndex, uiSettings.soundEnabled]);
 
   const handleGoToPly = useCallback((plyIndex: number) => {
+    liveEvalAbortRef.current?.abort();
+    setExploration(null);
+    setLiveEval(null);
+    setIsEvaluatingLive(false);
     setIsPlaying(false);
     setCurrentPlyIndex(plyIndex);
   }, []);
 
+  const handleTryBestMove = useCallback(() => {
+    if (!analysis || !activePly) return;
+    setIsPlaying(false);
+    const bestLine = activePly.topLinesBefore[0];
+    const pvSan =
+      bestLine && bestLine.uci === activePly.bestMoveUci
+        ? bestLine.pvSan
+        : [activePly.bestMoveSan];
+    const next = buildExplorationFromBestMove(
+      activePly.fenBefore,
+      activePly.bestMoveUci,
+      pvSan,
+      activePly.ply - 1,
+      currentPlyIndex,
+      `Best was ${activePly.bestMoveSan}`
+    );
+    if (!next) return;
+    setCurrentPlyIndex(Math.max(0, activePly.ply - 1));
+    setExploration(next);
+    if (uiSettings.soundEnabled && next.moves[0]) {
+      playChessMoveSound(next.moves[0].san);
+    }
+  }, [analysis, activePly, currentPlyIndex, uiSettings.soundEnabled]);
+
+  const handleTryTopLine = useCallback(
+    (line: EngineLine, upToMoveIndex = 0) => {
+      if (!analysis && !exploration) return;
+      setIsPlaying(false);
+
+      if (exploration && exploredFen) {
+        const prefix = exploration.moves.slice(0, exploration.activeStep);
+        const pvMoves = line.pvSan.length > 0 ? line.pvSan : [line.san];
+        const added = buildExplorationStepsFromSan(exploredFen, pvMoves, 6);
+        if (added.length === 0) return;
+        const targetStep = Math.min(
+          prefix.length + added.length,
+          prefix.length + 1 + upToMoveIndex
+        );
+        setExploration({
+          ...exploration,
+          moves: [...prefix, ...added],
+          activeStep: targetStep,
+        });
+        const landed = added[Math.min(upToMoveIndex, added.length - 1)];
+        if (uiSettings.soundEnabled && landed) {
+          playChessMoveSound(landed.san);
+        }
+        return;
+      }
+
+      if (!analysis) return;
+      const baseFen = activePly ? activePly.fenAfter : analysis.initialFen;
+      const next = buildExplorationFromBestMove(
+        baseFen,
+        line.uci,
+        line.pvSan,
+        currentPlyIndex,
+        currentPlyIndex,
+        `Engine line ${line.san}`
+      );
+      if (!next) return;
+      const targetStep = Math.min(next.moves.length, upToMoveIndex + 1);
+      setExploration({ ...next, activeStep: targetStep });
+      const landed = next.moves[targetStep - 1];
+      if (uiSettings.soundEnabled && landed) {
+        playChessMoveSound(landed.san);
+      }
+    },
+    [
+      analysis,
+      exploration,
+      exploredFen,
+      activePly,
+      currentPlyIndex,
+      uiSettings.soundEnabled,
+    ]
+  );
+
+  const handlePieceDropMove = useCallback(
+    (sourceSquare: string, targetSquare: string): boolean => {
+      const currentFen =
+        exploredFen ??
+        (activePly
+          ? activePly.fenAfter
+          : (analysis?.initialFen ?? STARTING_FEN));
+      const step = tryApplyLegalBoardMove(currentFen, sourceSquare, targetSquare);
+      if (!step) return false;
+
+      setIsPlaying(false);
+      if (exploration) {
+        const prefix = exploration.moves.slice(0, exploration.activeStep);
+        setExploration({
+          ...exploration,
+          branchLabel:
+            prefix.length === 0
+              ? analysis
+                ? `Played ${step.san}`
+                : 'Free Play'
+              : exploration.branchLabel,
+          moves: [...prefix, step],
+          activeStep: prefix.length + 1,
+        });
+      } else {
+        setExploration({
+          anchorPlyIndex: analysis ? currentPlyIndex : 0,
+          returnPlyIndex: analysis ? currentPlyIndex : 0,
+          branchLabel: analysis ? `Played ${step.san}` : 'Free Play',
+          baseFen: currentFen,
+          moves: [step],
+          activeStep: 1,
+        });
+      }
+
+      if (uiSettings.soundEnabled) {
+        playChessMoveSound(step.san);
+      }
+      return true;
+    },
+    [analysis, exploredFen, activePly, exploration, currentPlyIndex, uiSettings.soundEnabled]
+  );
+
   const handleTogglePlay = useCallback(() => {
-    if (!analysis) return;
+    if (!analysis || exploration) return;
     setIsPlaying((prev) => {
       if (!prev && currentPlyIndex >= analysis.plies.length) {
         setCurrentPlyIndex(0);
       }
       return !prev;
     });
-  }, [analysis, currentPlyIndex]);
+  }, [analysis, exploration, currentPlyIndex]);
 
   const handleFlipBoard = useCallback(() => {
     setOrientation((prev) => (prev === 'white' ? 'black' : 'white'));
   }, []);
 
-  const handleLoadSample = useCallback(() => {
-    setPgnInput(SAMPLE_PGN);
+  const handleClear = useCallback(() => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    liveEvalAbortRef.current?.abort();
+    liveEvalAbortRef.current = null;
+    liveEvalCacheRef.current.clear();
+    setIsPlaying(false);
+    setIsAnalyzing(false);
+    setExploration(null);
+    setLiveEval(null);
+    setIsEvaluatingLive(false);
+    setPgnInput('');
+    setAnalysis(null);
     setCurrentPlyIndex(0);
-    void runAnalysis(SAMPLE_PGN);
-  }, [runAnalysis]);
+    setError(null);
+    setIsPgnOpen(true);
+  }, []);
+
+  const handlePastePgn = useCallback(
+    (pastedPgn: string) => {
+      void runAnalysis(pastedPgn);
+    },
+    [runAnalysis]
+  );
 
   const handleAnalyzeClick = useCallback(() => {
-    setCurrentPlyIndex(0);
     void runAnalysis(pgnInput);
   }, [pgnInput, runAnalysis]);
+
+  const explorationOverride: ExplorationBoardOverride | null = useMemo(() => {
+    if (!exploration || !exploredFen) return null;
+    const fallbackCp = activePly
+      ? activePly.evalCp
+      : analysis?.initialEval.cp ?? 20;
+    const fallbackMate = activePly
+      ? activePly.evalMate
+      : analysis?.initialEval.mate;
+    return {
+      fen: exploredFen,
+      from: activeExplorationStep?.from,
+      to: activeExplorationStep?.to,
+      evalCp: liveEval ? liveEval.cp : fallbackCp,
+      evalMate: liveEval ? liveEval.mate : fallbackMate,
+      topLine: liveEval?.topLines[0],
+      branchLabel: exploration.branchLabel,
+      activeStep: exploration.activeStep,
+      totalSteps: exploration.moves.length,
+    };
+  }, [
+    exploration,
+    exploredFen,
+    activeExplorationStep,
+    liveEval,
+    activePly,
+    analysis,
+  ]);
 
   const rawEvent = analysis?.headers.Event?.trim();
   const eventLabel = rawEvent && rawEvent !== '?' ? rawEvent : undefined;
@@ -297,6 +722,8 @@ export default function App() {
         : uiSettings.boardSize === 'large'
           ? 'lg:grid-cols-[672px_minmax(340px,1fr)]'
           : 'lg:grid-cols-[600px_minmax(340px,1fr)]';
+
+  const displayedAnalysis = analysis ?? EMPTY_BOARD_ANALYSIS;
 
   return (
     <div className="min-h-screen bg-[#161512] text-[#ECECE9] flex flex-col">
@@ -322,16 +749,23 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <span className="hidden md:inline text-xs text-[#8E8B82] whitespace-nowrap mr-1">
-              ← / → step · A arrow
-            </span>
-            <button
-              type="button"
-              onClick={handleLoadSample}
-              className="px-3 py-1.5 rounded bg-[#2A2824] hover:bg-[#35322D] text-xs font-medium text-[#E4E1D8] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#81B64C]"
-            >
-              Sample Game
-            </button>
+            {(analysis || exploration) && (
+              <span className="hidden md:inline text-xs text-[#8E8B82] whitespace-nowrap mr-1">
+                ← / → step · A arrow
+              </span>
+            )}
+            {(analysis || exploration) && (
+              <button
+                type="button"
+                onClick={handleClear}
+                data-testid="new-game-button"
+                className="px-3 py-1.5 rounded bg-[#2A2824] hover:bg-[#35322D] text-xs font-medium text-[#E4E1D8] flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#81B64C]"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-[#9C9990]" />
+                <span>{analysis ? 'New Game' : 'Reset Board'}</span>
+              </button>
+            )}
+            <PWAInstallButton />
             <button
               type="button"
               onClick={() => setIsSettingsOpen(true)}
@@ -348,99 +782,158 @@ export default function App() {
 
       {/* Main Two-Column Game Review Workspace */}
       <main className="flex-1 max-w-[1220px] w-full mx-auto px-4 sm:px-6 py-4 sm:py-5">
-        {analysis ? (
+        <div
+          className={`grid grid-cols-1 ${gridColsClass} gap-5 items-start`}
+          data-testid="workspace-grid"
+          data-board-side={uiSettings.boardSide}
+        >
+          {/* Board Column */}
           <div
-            className={`grid grid-cols-1 ${gridColsClass} gap-5 items-start`}
-            data-testid="workspace-grid"
-            data-board-side={uiSettings.boardSide}
+            className={
+              uiSettings.boardSide === 'right' ? 'lg:order-2' : 'lg:order-1'
+            }
           >
-            {/* Board Column */}
-            <div
-              className={
-                uiSettings.boardSide === 'right' ? 'lg:order-2' : 'lg:order-1'
-              }
-            >
-              <BoardPanel
-                analysis={analysis}
-                currentPlyIndex={currentPlyIndex}
-                orientation={orientation}
-                isPlaying={isPlaying}
-                currentTopLine={currentTopLines[0]}
-                uiSettings={uiSettings}
-                onGoToPly={handleGoToPly}
-                onTogglePlay={handleTogglePlay}
-                onFlipBoard={handleFlipBoard}
-                onToggleBestArrow={handleToggleBestArrow}
-              />
-            </div>
-
-            {/* Analysis Panel Column */}
-            <aside
-              aria-label="Analysis details"
-              className={`flex flex-col gap-3 w-full ${
-                uiSettings.boardSide === 'right' ? 'lg:order-1' : 'lg:order-2'
-              }`}
-            >
-              <PgnPanel
-                pgnInput={pgnInput}
-                isOpen={isPgnOpen}
-                isAnalyzing={isAnalyzing}
-                progress={progress}
-                error={error}
-                engineMode={engineMode}
-                onToggleOpen={() => setIsPgnOpen((o) => !o)}
-                onPgnChange={setPgnInput}
-                onEngineModeChange={setEngineMode}
-                onLoadSample={handleLoadSample}
-                onAnalyze={handleAnalyzeClick}
-              />
-
-              {uiSettings.showCoachBox && (
-                <CoachBox
-                  analysis={analysis}
-                  currentPlyIndex={currentPlyIndex}
-                  isAnalyzing={isAnalyzing}
-                />
-              )}
-
-              {uiSettings.showTopLines && (
-                <TopLinesBanner
-                  topLines={currentTopLines}
-                  activePly={activePly}
-                  engineSource={analysis.engineSource}
-                  depth={analysis.depth}
-                  isAnalyzing={isAnalyzing}
-                />
-              )}
-
-              {uiSettings.showSummaryTable && (
-                <MoveSummaryTable
-                  white={analysis.white}
-                  black={analysis.black}
-                />
-              )}
-
-              <MoveList
-                plies={analysis.plies}
-                currentPlyIndex={currentPlyIndex}
-                onSelectPly={handleGoToPly}
-              />
-            </aside>
+            <BoardPanel
+              analysis={displayedAnalysis}
+              currentPlyIndex={analysis ? currentPlyIndex : 0}
+              orientation={orientation}
+              isPlaying={isPlaying}
+              currentTopLine={analysis ? currentTopLines[0] : undefined}
+              uiSettings={uiSettings}
+              explorationOverride={explorationOverride}
+              exploration={exploration}
+              onGoToPly={handleGoToPly}
+              onTogglePlay={handleTogglePlay}
+              onFlipBoard={handleFlipBoard}
+              onToggleBestArrow={handleToggleBestArrow}
+              onToggleSound={handleToggleSound}
+              onPieceDropMove={handlePieceDropMove}
+              onStepExploration={handleStepExploration}
+              onGoToExplorationStep={handleGoToExplorationStep}
+              onExitExploration={handleExitExploration}
+            />
           </div>
-        ) : (
-          <div className="rounded-md bg-[#22211E] border border-white/8 p-8 text-center">
-            <p className="text-sm text-[#C8C5BC] mb-4">
-              No valid chess game loaded.
-            </p>
-            <button
-              type="button"
-              onClick={handleLoadSample}
-              className="px-4 py-2 rounded bg-[#81B64C] text-[#141510] text-xs font-bold"
-            >
-              Load Sample Game
-            </button>
-          </div>
-        )}
+
+          {/* Analysis Panel Column */}
+          <aside
+            aria-label="Analysis details"
+            className={`flex flex-col gap-3 w-full ${
+              uiSettings.boardSide === 'right' ? 'lg:order-1' : 'lg:order-2'
+            }`}
+          >
+            <PgnPanel
+              pgnInput={pgnInput}
+              isOpen={isPgnOpen}
+              isAnalyzing={isAnalyzing}
+              engineDepth={uiSettings.engineDepth}
+              progress={progress}
+              error={error}
+              onToggleOpen={() => setIsPgnOpen((o) => !o)}
+              onPgnChange={setPgnInput}
+              onPastePgn={handlePastePgn}
+              onClear={handleClear}
+              onAnalyze={handleAnalyzeClick}
+            />
+
+            {analysis || exploration ? (
+              <>
+                {uiSettings.showCoachBox && (
+                  <CoachBox
+                    analysis={displayedAnalysis}
+                    currentPlyIndex={analysis ? currentPlyIndex : 0}
+                    isAnalyzing={isAnalyzing}
+                    currentTopLine={analysis ? currentTopLines[0] : undefined}
+                    exploration={exploration}
+                    isEvaluatingLive={isEvaluatingLive}
+                    liveTopLines={liveEval?.topLines ?? []}
+                    onTryBestMove={analysis ? handleTryBestMove : undefined}
+                    onTryTopLine={handleTryTopLine}
+                    onStepExploration={handleStepExploration}
+                    onGoToExplorationStep={handleGoToExplorationStep}
+                    onExitExploration={handleExitExploration}
+                  />
+                )}
+
+                {uiSettings.showOpeningBox && (
+                  <OpeningInfoBox
+                    opening={displayedAnalysis.opening}
+                    plies={displayedAnalysis.plies}
+                    currentPlyIndex={analysis ? currentPlyIndex : 0}
+                    exploredFen={exploredFen}
+                    exploration={exploration}
+                  />
+                )}
+
+                {uiSettings.showTopLines && (
+                  <TopLinesBanner
+                    topLines={
+                      exploration ? (liveEval?.topLines ?? []) : currentTopLines
+                    }
+                    activePly={analysis ? activePly : undefined}
+                    engineSource={
+                      exploration
+                        ? (liveEval?.engineSource ?? displayedAnalysis.engineSource)
+                        : displayedAnalysis.engineSource
+                    }
+                    engineName={
+                      exploration
+                        ? (liveEval?.engineName ?? displayedAnalysis.engineName)
+                        : displayedAnalysis.engineName
+                    }
+                    depth={
+                      exploration
+                        ? (liveEval?.depth ?? uiSettings.engineDepth)
+                        : displayedAnalysis.depth
+                    }
+                    isAnalyzing={exploration ? isEvaluatingLive : isAnalyzing}
+                    isExploring={Boolean(exploration)}
+                    onPlayEngineLine={handleTryTopLine}
+                    onTryBestMove={analysis ? handleTryBestMove : undefined}
+                  />
+                )}
+
+                {analysis && uiSettings.showSummaryTable && (
+                  <MoveSummaryTable
+                    white={analysis.white}
+                    black={analysis.black}
+                  />
+                )}
+
+                {analysis && (
+                  <MoveList
+                    plies={analysis.plies}
+                    currentPlyIndex={currentPlyIndex}
+                    onSelectPly={handleGoToPly}
+                  />
+                )}
+              </>
+            ) : (
+              <section
+                aria-label="Get Started"
+                data-testid="empty-review-prompt"
+                className="rounded-md bg-[#22211E] border border-white/8 p-5 flex flex-col gap-2.5"
+              >
+                <div className="flex items-center gap-2.5">
+                  <span
+                    className="w-7 h-7 rounded bg-[#2C2A25] border border-white/10 flex items-center justify-center shrink-0"
+                    aria-hidden="true"
+                  >
+                    <ClipboardPaste className="w-4 h-4 text-[#9ED168]" />
+                  </span>
+                  <h2 className="text-sm font-semibold text-[#F2F2EE]">
+                    Paste a PGN to analyze a game
+                  </h2>
+                </div>
+                <p className="text-xs text-[#B8B4AA] leading-relaxed">
+                  Paste any game PGN into the box above—or anywhere on this
+                  page—to load the game immediately. Built-in Stockfish 19 NNUE
+                  evaluates every move right in your browser with move logos and
+                  Coach explanations.
+                </p>
+              </section>
+            )}
+          </aside>
+        </div>
       </main>
 
       <UiSettingsPanel
@@ -449,6 +942,8 @@ export default function App() {
         onChange={handleUiSettingsChange}
         onClose={() => setIsSettingsOpen(false)}
       />
+
+      <OfflineIndicator />
     </div>
   );
 }

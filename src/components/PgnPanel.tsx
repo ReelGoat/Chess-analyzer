@@ -1,17 +1,17 @@
+import type { ClipboardEvent, KeyboardEvent } from 'react';
 import { ChevronDown, ChevronUp, Play } from 'lucide-react';
-import type { EngineMode } from '../types/chess';
 
 interface PgnPanelProps {
   pgnInput: string;
   isOpen: boolean;
   isAnalyzing: boolean;
+  engineDepth: 14 | 16 | 18;
   progress: { completed: number; total: number; statusText?: string };
   error: string | null;
-  engineMode: EngineMode;
   onToggleOpen: () => void;
   onPgnChange: (val: string) => void;
-  onEngineModeChange: (mode: EngineMode) => void;
-  onLoadSample: () => void;
+  onPastePgn: (pastedPgn: string) => void;
+  onClear: () => void;
   onAnalyze: () => void;
 }
 
@@ -19,19 +19,39 @@ export function PgnPanel({
   pgnInput,
   isOpen,
   isAnalyzing,
+  engineDepth,
   progress,
   error,
-  engineMode,
   onToggleOpen,
   onPgnChange,
-  onEngineModeChange,
-  onLoadSample,
+  onPastePgn,
+  onClear,
   onAnalyze,
 }: PgnPanelProps) {
   const pct =
     progress.total > 0
       ? Math.round((progress.completed / progress.total) * 100)
       : 0;
+
+  const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const pasted = e.clipboardData.getData('text');
+    if (!pasted.trim()) return;
+    const target = e.currentTarget;
+    const start = target.selectionStart ?? 0;
+    const end = target.selectionEnd ?? target.value.length;
+    const nextValue =
+      target.value.slice(0, start) + pasted + target.value.slice(end);
+    e.preventDefault();
+    onPgnChange(nextValue);
+    onPastePgn(nextValue);
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      e.preventDefault();
+      onAnalyze();
+    }
+  };
 
   return (
     <section
@@ -52,14 +72,14 @@ export function PgnPanel({
           ) : (
             <ChevronDown className="w-4 h-4 text-[#9C9990]" />
           )}
-          <span>PGN Input</span>
+          <span>Paste PGN</span>
         </button>
 
         <button
           type="button"
           onClick={onAnalyze}
-          disabled={isAnalyzing}
-          className="h-9 px-4 rounded bg-[#81B64C] hover:bg-[#8FC25A] active:bg-[#73A342] disabled:opacity-60 text-[#141510] text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-white"
+          disabled={isAnalyzing || !pgnInput.trim()}
+          className="h-9 px-4 rounded bg-[#81B64C] hover:bg-[#8FC25A] active:bg-[#73A342] disabled:opacity-50 disabled:pointer-events-none text-[#141510] text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-white"
           data-testid="analyze-button"
         >
           <Play className="w-3.5 h-3.5 fill-current" />
@@ -79,7 +99,7 @@ export function PgnPanel({
         >
           <div className="flex items-center justify-between text-[11px] text-[#B8B4AA] font-mono tabular-nums">
             <span className="truncate">
-              {progress.statusText || 'Evaluating positions...'}
+              {progress.statusText || 'Evaluating positions with Stockfish...'}
             </span>
             <span className="shrink-0 ml-2">{pct}%</span>
           </div>
@@ -113,44 +133,27 @@ export function PgnPanel({
             id="pgn-textarea"
             value={pgnInput}
             onChange={(e) => onPgnChange(e.target.value)}
-            rows={4}
+            onPaste={handlePaste}
+            onKeyDown={handleKeyDown}
+            rows={5}
             spellCheck={false}
-            placeholder="Paste PGN moves or headers here..."
-            className="w-full rounded bg-[#161512] border border-white/10 focus:border-[#81B64C] focus:outline-none p-2.5 font-mono text-xs text-[#E4E1D8] placeholder:text-[#6B6860] chess-scroll resize-y"
+            placeholder="Paste any chess game PGN here (from Chess.com, Lichess, etc.) — analysis starts automatically..."
+            className="w-full rounded bg-[#161512] border border-white/10 focus:border-[#81B64C] focus:outline-none p-2.5 font-mono text-xs text-[#E4E1D8] placeholder:text-[#7D7970] chess-scroll resize-y"
           />
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={onLoadSample}
-                className="px-2.5 py-1.5 rounded bg-[#2B2925] hover:bg-[#36342F] text-[#D8D5CC] text-xs font-medium transition-colors whitespace-nowrap"
-              >
-                Load Sample PGN
-              </button>
-              <button
-                type="button"
-                onClick={() => onPgnChange('')}
-                className="px-2.5 py-1.5 rounded bg-transparent hover:bg-white/[0.06] text-[#9C9990] hover:text-[#E4E1D8] text-xs font-medium transition-colors whitespace-nowrap"
-              >
-                Clear
-              </button>
-            </div>
+            <span className="text-[11px] text-[#9C9990]">
+              Stockfish 19 NNUE · Depth {engineDepth}
+            </span>
 
-            <div className="flex items-center gap-1.5">
-              <label htmlFor="engine-mode-select" className="text-[11px] text-[#9C9990]">
-                Engine:
-              </label>
-              <select
-                id="engine-mode-select"
-                value={engineMode}
-                onChange={(e) => onEngineModeChange(e.target.value as EngineMode)}
-                className="rounded bg-[#161512] border border-white/10 px-2 py-1 text-[11px] text-[#E4E1D8] focus:border-[#81B64C] focus:outline-none"
-              >
-                <option value="browser">In-Browser (Stockfish d14)</option>
-                <option value="local-api">Local Server (localhost:8000)</option>
-              </select>
-            </div>
+            <button
+              type="button"
+              onClick={onClear}
+              disabled={!pgnInput && !error}
+              className="px-2.5 py-1.5 rounded bg-transparent hover:bg-white/[0.06] disabled:opacity-40 disabled:pointer-events-none text-[#9C9990] hover:text-[#E4E1D8] text-xs font-medium transition-colors whitespace-nowrap"
+            >
+              Clear
+            </button>
           </div>
         </div>
       )}

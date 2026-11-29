@@ -75,6 +75,10 @@
     "eco": "A46",
     "name": "London / Torre Attack vs Indian"
   },
+  "rnbqkb1r/pppppppp/5n2/8/3P1B2/8/PPP1PPPP/RN1QKBNR b KQkq": {
+    "eco": "A46",
+    "name": "London System vs Indian"
+  },
   "rnbqkb1r/pppppp1p/5np1/8/3P1B2/5N2/PPP1PPPP/RN1QKB1R b KQkq": {
     "eco": "A48",
     "name": "London System: East Indian"
@@ -142,6 +146,10 @@
   "rnbqkbnr/pp1ppppp/2p5/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq": {
     "eco": "B10",
     "name": "Caro-Kann Defense"
+  },
+  "rnbqkbnr/pp2pppp/2p5/3p4/3PP3/8/PPP2PPP/RNBQKBNR w KQkq": {
+    "eco": "B12",
+    "name": "Caro-Kann Defense: Main Line"
   },
   "rnbqkbnr/pp2pppp/2p5/3pP3/3P4/8/PPP2PPP/RNBQKBNR b KQkq": {
     "eco": "B12",
@@ -239,6 +247,10 @@
     "eco": "C00",
     "name": "French Defense"
   },
+  "rnbqkbnr/ppp2ppp/4p3/3p4/3PP3/8/PPP2PPP/RNBQKBNR w KQkq": {
+    "eco": "C00",
+    "name": "French Defense: Main Line"
+  },
   "rnbqkbnr/ppp2ppp/8/3p4/3P4/8/PPP2PPP/RNBQKBNR w KQkq": {
     "eco": "C01",
     "name": "French Defense: Exchange Variation"
@@ -293,7 +305,11 @@
   },
   "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq": {
     "eco": "C44",
-    "name": "King Pawn Game: Scotch Opening"
+    "name": "King Knight Opening: Normal Variation"
+  },
+  "r1bqkbnr/pppp1ppp/2n5/4p3/3PP3/5N2/PPP2PPP/RNBQKB1R b KQkq": {
+    "eco": "C44",
+    "name": "Scotch Game"
   },
   "r1bqkbnr/pppp1ppp/2n5/8/3NP3/8/PPP2PPP/RNBQKB1R b KQkq": {
     "eco": "C45",
@@ -318,6 +334,10 @@
   "r1bqk1nr/pppp1ppp/2n5/2b1p3/1PB1P3/5N2/P1PP1PPP/RNBQK2R b KQkq": {
     "eco": "C51",
     "name": "Italian Game: Evans Gambit"
+  },
+  "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq": {
+    "eco": "C53",
+    "name": "Italian Game: Giuoco Piano"
   },
   "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/2P2N2/PP1P1PPP/RNBQK2R b KQkq": {
     "eco": "C53",
@@ -383,6 +403,10 @@
     "eco": "D00",
     "name": "Queen Pawn Game: Symmetrical"
   },
+  "rnbqkbnr/ppp1pppp/8/3p4/3P1B2/8/PPP1PPPP/RN1QKBNR b KQkq": {
+    "eco": "D02",
+    "name": "London System"
+  },
   "rnbqkb1r/ppp1pppp/5n2/3p4/3P1B2/5N2/PPP1PPPP/RN1QKB1R b KQkq": {
     "eco": "D02",
     "name": "London System"
@@ -418,6 +442,10 @@
   "rnbqkb1r/ppp2ppp/5n2/3p4/3P4/2N5/PP2PPPP/R1BQKBNR w KQkq": {
     "eco": "D35",
     "name": "Queen Gambit Declined: Exchange Variation"
+  },
+  "rnbqkb1r/ppp2ppp/4pn2/3p4/2PP4/5N2/PP2PPPP/RNBQKB1R w KQkq": {
+    "eco": "D37",
+    "name": "Queen Gambit Declined: Three Knights"
   },
   "rnbqkb1r/ppp2ppp/4pn2/3p4/2PP4/2N2N2/PP2PPPP/R1BQKB1R b KQkq": {
     "eco": "D37",
@@ -506,5 +534,178 @@
   "r1bq1rk1/ppp2pbp/2np1np1/4p3/2PPP3/2N2N2/PP2BPPP/R1BQ1RK1 w -": {
     "eco": "E97",
     "name": "King Indian Defense: Mar del Plata"
+  },
+  "rnbqkbnr/pppppppp/8/8/8/P7/1PPPPPPP/RNBQKBNR b KQkq": {
+    "eco": "A00",
+    "name": "Anderssen Opening"
+  },
+  "rnbqkbnr/pppppppp/8/8/P7/8/1PPPPPPP/RNBQKBNR b KQkq": {
+    "eco": "A00",
+    "name": "Ware Opening"
+  },
+  "rnbqkbnr/pppppppp/8/8/8/2P5/PP1PPPPP/RNBQKBNR b KQkq": {
+    "eco": "A00",
+    "name": "Saragossa Opening"
+  },
+  "rnbqkbnr/pppppppp/8/8/8/3P4/PPP1PPPP/RNBQKBNR b KQkq": {
+    "eco": "A00",
+    "name": "Mieses Opening"
+  },
+  "rnbqkbnr/pppppppp/8/8/8/4P3/PPPP1PPP/RNBQKBNR b KQkq": {
+    "eco": "A00",
+    "name": "Van't Kruijs Opening"
+  },
+  "rnbqkbnr/pppppppp/8/8/8/5P2/PPPPP1PP/RNBQKBNR b KQkq": {
+    "eco": "A00",
+    "name": "Barnes Opening"
+  },
+  "rnbqkbnr/pppppppp/8/8/6P1/8/PPPPPP1P/RNBQKBNR b KQkq": {
+    "eco": "A00",
+    "name": "Grob Attack"
+  },
+  "rnbqkbnr/pppppppp/8/8/8/7P/PPPPPPP1/RNBQKBNR b KQkq": {
+    "eco": "A00",
+    "name": "Clemenz Opening"
+  },
+  "rnbqkbnr/pppppppp/8/8/7P/8/PPPPPPP1/RNBQKBNR b KQkq": {
+    "eco": "A00",
+    "name": "Kadas Opening"
+  },
+  "rnbqkbnr/pppppppp/8/8/8/N7/PPPPPPPP/R1BQKBNR b KQkq": {
+    "eco": "A00",
+    "name": "Durkin Opening"
+  },
+  "rnbqkbnr/pppppppp/8/8/8/2N5/PPPPPPPP/R1BQKBNR b KQkq": {
+    "eco": "A00",
+    "name": "Van Geet Opening"
+  },
+  "rnbqkbnr/pppppppp/8/8/8/7N/PPPPPPPP/RNBQKB1R b KQkq": {
+    "eco": "A00",
+    "name": "Amar Opening"
+  },
+  "rnbqkbnr/pppp1ppp/8/4p3/3P4/8/PPP1PPPP/RNBQKBNR w KQkq": {
+    "eco": "A00",
+    "name": "Englund Gambit"
+  },
+  "rnbqkbnr/pppp1ppp/4p3/8/3P4/8/PPP1PPPP/RNBQKBNR w KQkq": {
+    "eco": "A40",
+    "name": "Horwitz Defense"
+  },
+  "r1bqkbnr/pppppppp/2n5/8/3P4/8/PPP1PPPP/RNBQKBNR w KQkq": {
+    "eco": "A40",
+    "name": "Mikenas / Queen Pawn Chigorin"
+  },
+  "rnbqkbnr/p1pppppp/8/1p6/3P4/8/PPP1PPPP/RNBQKBNR w KQkq": {
+    "eco": "A40",
+    "name": "Polish Defense"
+  },
+  "rnbqkb1r/pppp1ppp/4pn2/8/3P4/5N2/PPP1PPPP/RNBQKB1R w KQkq": {
+    "eco": "A45",
+    "name": "Torre / London Setup"
+  },
+  "rnbqkb1r/pppp1ppp/4pn2/8/3P1B2/5N2/PPP1PPPP/RN1QKB1R b KQkq": {
+    "eco": "A46",
+    "name": "London System vs Indian"
+  },
+  "rnbqkb1r/pppp1ppp/4pn2/6B1/3P4/5N2/PPP1PPPP/RN1QKB1R b KQkq": {
+    "eco": "A46",
+    "name": "Torre Attack"
+  },
+  "rnbqkbnr/ppp1pppp/8/3p4/3PP3/8/PPP2PPP/RNBQKBNR b KQkq": {
+    "eco": "D00",
+    "name": "Blackmar-Diemer Gambit"
+  },
+  "rnbqkbnr/ppp1pppp/8/3p4/3P4/2N5/PPP1PPPP/R1BQKBNR b KQkq": {
+    "eco": "D00",
+    "name": "Queen Pawn: Chigorin / Veresov"
+  },
+  "rnbqkbnr/ppp1pppp/8/3p4/3P4/4P3/PPP2PPP/RNBQKBNR b KQkq": {
+    "eco": "D00",
+    "name": "Stonewall / Colle Setup"
+  },
+  "rnbqkbnr/ppp1pppp/8/3p4/3P4/5N2/PPP1PPPP/RNBQKB1R b KQkq": {
+    "eco": "D02",
+    "name": "Queen Pawn: Symmetrical Nf3"
+  },
+  "r1bqkbnr/pppppppp/2n5/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq": {
+    "eco": "B00",
+    "name": "Nimzowitsch Defense"
+  },
+  "rnbqkbnr/1ppppppp/p7/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq": {
+    "eco": "B00",
+    "name": "St. George Defense"
+  },
+  "rnbqkbnr/pppp1ppp/8/4p2Q/4P3/8/PPPP1PPP/RNB1KBNR b KQkq": {
+    "eco": "C20",
+    "name": "Wayward Queen Attack"
+  },
+  "rnbqkb1r/pppp1ppp/5n2/4p3/2B1P3/8/PPPP1PPP/RNBQK1NR w KQkq": {
+    "eco": "C24",
+    "name": "Bishop's Opening: Berlin Defense"
+  },
+  "rnbqk1nr/pppp1ppp/8/2b1p3/2B1P3/8/PPPP1PPP/RNBQK1NR w KQkq": {
+    "eco": "C23",
+    "name": "Bishop's Opening: Classical"
+  },
+  "rnbqkbnr/pppp2pp/8/4pp2/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq": {
+    "eco": "C40",
+    "name": "Latvian Gambit"
+  },
+  "rnbqkbnr/ppp2ppp/8/3pp3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq": {
+    "eco": "C40",
+    "name": "Elephant Gambit"
+  },
+  "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/2P2N2/PP1P1PPP/RNBQKB1R b KQkq": {
+    "eco": "C44",
+    "name": "Ponziani Opening"
+  },
+  "rnbqkbnr/pp1ppppp/8/2p5/3PP3/8/PPP2PPP/RNBQKBNR b KQkq": {
+    "eco": "B21",
+    "name": "Sicilian Defense: McDonnell / Smith-Morra"
+  },
+  "rnbqkbnr/pp2pppp/3p4/8/3QP3/5N2/PPP2PPP/RNB1KB1R b KQkq": {
+    "eco": "B53",
+    "name": "Sicilian Defense: Chekhover Variation"
+  },
+  "rnbqkbnr/pp1ppppp/2p5/8/2P5/8/PP1PPPPP/RNBQKBNR w KQkq": {
+    "eco": "A10",
+    "name": "English Opening: Caro-Kann Defensive System"
+  },
+  "rnbqkbnr/ppppp1pp/8/5p2/2P5/8/PP1PPPPP/RNBQKBNR w KQkq": {
+    "eco": "A10",
+    "name": "English Opening: Anglo-Dutch Defense"
+  },
+  "rnbqkbnr/ppp1pppp/8/3p4/2P5/8/PP1PPPPP/RNBQKBNR w KQkq": {
+    "eco": "A10",
+    "name": "English Opening: Anglo-Scandinavian"
+  },
+  "rnbqkbnr/pp1ppppp/8/2p5/8/5N2/PPPPPPPP/RNBQKB1R w KQkq": {
+    "eco": "A06",
+    "name": "Reti Opening: King Indian Attack Setup"
+  },
+  "rnbqkb1r/pppppppp/5n2/8/8/5N2/PPPPPPPP/RNBQKB1R w KQkq": {
+    "eco": "A06",
+    "name": "Reti Opening: Symmetrical"
+  },
+  "rnbqkbnr/pppppp1p/6p1/8/8/5N2/PPPPPPPP/RNBQKB1R w KQkq": {
+    "eco": "A04",
+    "name": "Reti Opening: Modern"
+  },
+  "rnbqkbnr/pppp1ppp/4p3/8/8/5N2/PPPPPPPP/RNBQKB1R w KQkq": {
+    "eco": "A04",
+    "name": "Reti Opening: Queen Pawn"
+  },
+  "rnbqkb1r/pppp1ppp/4pn2/8/2PP4/8/PP2PPPP/RNBQKBNR w KQkq": {
+    "eco": "E00",
+    "name": "Indian Defense: Queen Pawn e6"
+  },
+  "rnbqkb1r/pppp1ppp/4pn2/8/2PP4/5N2/PP2PPPP/RNBQKB1R b KQkq": {
+    "eco": "E10",
+    "name": "Indian Defense: Anti-Nimzo Nf3"
+  },
+  "rnbqkbnr/ppp2ppp/4p3/3p4/2PP4/2N5/PP2PPPP/R1BQKBNR b KQkq": {
+    "eco": "D35",
+    "name": "Queen Gambit Declined: Normal"
   }
 }
+

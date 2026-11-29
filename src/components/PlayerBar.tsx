@@ -7,6 +7,7 @@ interface PlayerBarProps {
   opening?: EcoOpening;
   showOpeningBadge?: boolean;
   resultBadge?: string;
+  hasGame?: boolean;
 }
 
 export function PlayerBar({
@@ -16,6 +17,7 @@ export function PlayerBar({
   opening,
   showOpeningBadge = false,
   resultBadge,
+  hasGame = true,
 }: PlayerBarProps) {
   const isWhite = side === 'w';
 
@@ -51,7 +53,7 @@ export function PlayerBar({
       </div>
 
       <div className="flex items-center gap-2 shrink-0">
-        {showOpeningBadge && opening && (
+        {showOpeningBadge && opening && opening.name && (
           <div
             className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#2B2925] border border-white/10 max-w-[240px]"
             title={`${opening.eco}: ${opening.name}`}
@@ -66,17 +68,19 @@ export function PlayerBar({
           </div>
         )}
 
-        <div
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono font-bold tabular-nums shrink-0 ${
-            isWhite
-              ? 'bg-[#EFECE4] text-[#181714]'
-              : 'bg-[#32302B] text-[#F2F2EE] border border-white/15'
-          }`}
-          title={`${isWhite ? 'White' : 'Black'} Accuracy`}
-          data-testid={isWhite ? 'accuracy-white' : 'accuracy-black'}
-        >
-          <span>{player.accuracy.toFixed(1)}%</span>
-        </div>
+        {hasGame && (
+          <div
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono font-bold tabular-nums shrink-0 ${
+              isWhite
+                ? 'bg-[#EFECE4] text-[#181714]'
+                : 'bg-[#32302B] text-[#F2F2EE] border border-white/15'
+            }`}
+            title={`${isWhite ? 'White' : 'Black'} Accuracy`}
+            data-testid={isWhite ? 'accuracy-white' : 'accuracy-black'}
+          >
+            <span>{player.accuracy.toFixed(1)}%</span>
+          </div>
+        )}
       </div>
     </div>
   );

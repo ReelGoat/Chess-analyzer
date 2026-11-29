@@ -47,11 +47,15 @@ export interface UiSettings {
   boardSize: BoardSizeId;
   boardSide: BoardSide;
   showBestMoveArrow: boolean;
+  showBoardBadges: boolean;
   showCoachBox: boolean;
+  showOpeningBox: boolean;
   showEvalBar: boolean;
   showCoordinates: boolean;
   showTopLines: boolean;
   showSummaryTable: boolean;
+  soundEnabled: boolean;
+  engineDepth: 14 | 16 | 18;
   animationMs: number;
 }
 
@@ -60,11 +64,15 @@ export const DEFAULT_UI_SETTINGS: UiSettings = {
   boardSize: 'standard',
   boardSide: 'left',
   showBestMoveArrow: true,
+  showBoardBadges: true,
   showCoachBox: true,
+  showOpeningBox: true,
   showEvalBar: true,
   showCoordinates: true,
   showTopLines: true,
   showSummaryTable: true,
+  soundEnabled: true,
+  engineDepth: 16,
   animationMs: 160,
 };
 
@@ -89,6 +97,10 @@ export function loadUiSettings(): UiSettings {
           : DEFAULT_UI_SETTINGS.boardSize,
       boardSide:
         parsed.boardSide === 'right' ? 'right' : DEFAULT_UI_SETTINGS.boardSide,
+      showOpeningBox:
+        typeof parsed.showOpeningBox === 'boolean'
+          ? parsed.showOpeningBox
+          : DEFAULT_UI_SETTINGS.showOpeningBox,
     };
   } catch {
     return DEFAULT_UI_SETTINGS;
