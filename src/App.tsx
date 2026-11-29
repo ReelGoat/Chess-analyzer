@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ClipboardPaste, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import {
+  Bookmark,
+  BookmarkCheck,
+  ClipboardPaste,
+  FolderOpen,
+  History,
+  RotateCcw,
+  SlidersHorizontal,
+} from 'lucide-react';
 import {
   BoardPanel,
   type ExplorationBoardOverride,
@@ -10,6 +18,7 @@ import { MoveSummaryTable } from './components/MoveSummaryTable';
 import { OpeningInfoBox } from './components/OpeningInfoBox';
 import { PgnPanel } from './components/PgnPanel';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { SavedGamesDrawer } from './components/SavedGamesDrawer';
 import { TopLinesBanner } from './components/TopLinesBanner';
 import { UiSettingsPanel } from './components/UiSettingsPanel';
 import {
@@ -33,6 +42,16 @@ import {
   tryApplyLegalBoardMove,
   type ExplorationState,
 } from './utils/exploration';
+import {
+  buildSavedGameEntry,
+  deleteSavedGame,
+  formatSavedDate,
+  loadSavedGames,
+  persistSavedGames,
+  renameSavedGame,
+  upsertSavedGame,
+  type SavedGameEntry,
+} from './utils/savedGames';
 
 const STARTING_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -134,19 +153,34 @@ export default function App() {
   const [exploration, setExploration] = useState<ExplorationState | null>(null);
   const [liveEval, setLiveEval] = useState<LivePositionEvalResult | null>(null);
   const [isEvaluatingLive, setIsEvaluatingLive] = useState<boolean>(false);
+  const [savedGames, setSavedGames] = useState<SavedGameEntry[]>(() =>
+    loadSavedGames()
+  );
+  const [isSavedLogOpen, setIsSavedLogOpen] = useState<boolean>(false);
+  const [activeSavedGameId, setActiveSavedGameId] = useState<string | null>(null);
+  const [justSaved, setJustSaved] = useState<boolean>(false);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const liveEvalAbortRef = useRef<AbortController | null>(null);
   const liveEvalCacheRef = useRef<Map<string, LivePositionEvalResult>>(new Map());
+  const savedFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeSavedGameIdRef = useRef<string | null>(null);
   const lastSoundPlyRef = useRef<{ ply: number; pliesLen: number }>({
     ply: 0,
     pliesLen: 0,
   });
 
   useEffect(() => {
+    activeSavedGameIdRef.current = activeSavedGameId;
+  }, [activeSavedGameId]);
+
+  useEffect(() => {
     return () => {
       abortControllerRef.current?.abort();
       liveEvalAbortRef.current?.abort();
+      if (savedFeedbackTimerRef.current) {
+        clearTimeout(savedFeedbackTimerRef.current);
+      }
     };
   }, []);
 
@@ -172,13 +206,15 @@ export default function App() {
   }, []);
 
   const runAnalysis = useCallback(
-    async (textToAnalyze: string) => {
+    async (textToAnalyze: string, linkedSavedId: string | null = null) => {
       abortControllerRef.current?.abort();
       liveEvalAbortRef.current?.abort();
       liveEvalCacheRef.current.clear();
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
+      setActiveSavedGameId(linkedSavedId);
+      setJustSaved(false);
       setIsPlaying(false);
       setExploration(null);
       setLiveEval(null);
@@ -223,6 +259,30 @@ export default function App() {
           setCurrentPlyIndex((prev) =>
             prev <= result.plies.length ? prev : 0
           );
+
+          // If this game is already saved in the log, enrich it with final accuracies & cached analysis
+          const targetId = linkedSavedId ?? activeSavedGameIdRef.current;
+          setSavedGames((prev) => {
+            const trimmedPgn = textToAnalyze.trim();
+            const matchIdx = prev.findIndex(
+              (item) =>
+                (targetId && item.id === targetId) ||
+                (item.sourceType === 'pgn' && item.pgn.trim() === trimmedPgn)
+            );
+            if (matchIdx === -1) return prev;
+            const next = prev.map((item, idx) =>
+              idx === matchIdx
+                ? {
+                    ...item,
+                    whiteAccuracy: result.white.accuracy,
+                    blackAccuracy: result.black.accuracy,
+                    opening: result.opening,
+                    cachedAnalysis: result,
+                  }
+                : item
+            );
+            return persistSavedGames(next);
+          });
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
@@ -244,7 +304,7 @@ export default function App() {
   // Global paste listener so pasting a PGN anywhere on the page loads & analyzes it
   useEffect(() => {
     const onWindowPaste = (e: ClipboardEvent) => {
-      if (isSettingsOpen) return;
+      if (isSettingsOpen || isSavedLogOpen) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === 'textarea' || tag === 'input' || tag === 'select') {
@@ -264,7 +324,7 @@ export default function App() {
 
     window.addEventListener('paste', onWindowPaste);
     return () => window.removeEventListener('paste', onWindowPaste);
-  }, [isSettingsOpen, runAnalysis]);
+  }, [isSettingsOpen, isSavedLogOpen, runAnalysis]);
 
   // Auto-step playback interval
   useEffect(() => {
@@ -392,7 +452,7 @@ export default function App() {
       if (tag === 'textarea' || tag === 'input' || tag === 'select') {
         return;
       }
-      if (isSettingsOpen) return;
+      if (isSettingsOpen || isSavedLogOpen) return;
       if (!analysis && !exploration) return;
 
       if (exploration) {
@@ -475,6 +535,7 @@ export default function App() {
     analysis,
     currentPlyIndex,
     isSettingsOpen,
+    isSavedLogOpen,
     exploration,
     handleExitExploration,
     handleStepExploration,
@@ -654,6 +715,8 @@ export default function App() {
     liveEvalAbortRef.current?.abort();
     liveEvalAbortRef.current = null;
     liveEvalCacheRef.current.clear();
+    setActiveSavedGameId(null);
+    setJustSaved(false);
     setIsPlaying(false);
     setIsAnalyzing(false);
     setExploration(null);
@@ -664,6 +727,88 @@ export default function App() {
     setCurrentPlyIndex(0);
     setError(null);
     setIsPgnOpen(true);
+  }, []);
+
+  const canSaveCurrentGame =
+    Boolean(analysis) || Boolean(exploration && exploration.activeStep > 0);
+
+  const handleSaveCurrentGame = useCallback(() => {
+    const isExploringBranch = Boolean(exploration && exploration.activeStep > 0);
+    const entry = buildSavedGameEntry({
+      analysis,
+      exploration,
+      currentPlyIndex,
+      pgnInput,
+      isAnalyzing,
+      existingId: isExploringBranch ? undefined : activeSavedGameId,
+    });
+    if (!entry) return;
+
+    setSavedGames((prev) => {
+      const next = upsertSavedGame(prev, entry);
+      const persisted = persistSavedGames(next);
+      return persisted;
+    });
+
+    setActiveSavedGameId(entry.id);
+    setJustSaved(true);
+    if (savedFeedbackTimerRef.current) {
+      clearTimeout(savedFeedbackTimerRef.current);
+    }
+    savedFeedbackTimerRef.current = setTimeout(() => {
+      setJustSaved(false);
+    }, 2200);
+  }, [
+    analysis,
+    exploration,
+    currentPlyIndex,
+    pgnInput,
+    isAnalyzing,
+    activeSavedGameId,
+  ]);
+
+  const handleLoadSavedGame = useCallback(
+    (entry: SavedGameEntry) => {
+      setIsSavedLogOpen(false);
+      setPgnInput(entry.pgn);
+
+      if (entry.cachedAnalysis) {
+        abortControllerRef.current?.abort();
+        abortControllerRef.current = null;
+        liveEvalAbortRef.current?.abort();
+        liveEvalAbortRef.current = null;
+        liveEvalCacheRef.current.clear();
+
+        lastSoundPlyRef.current = {
+          ply: 0,
+          pliesLen: entry.cachedAnalysis.plies.length,
+        };
+        setActiveSavedGameId(entry.id);
+        setJustSaved(false);
+        setIsPlaying(false);
+        setIsAnalyzing(false);
+        setExploration(null);
+        setLiveEval(null);
+        setIsEvaluatingLive(false);
+        setError(null);
+        setAnalysis(entry.cachedAnalysis);
+        setCurrentPlyIndex(0);
+        setIsPgnOpen(false);
+        return;
+      }
+
+      void runAnalysis(entry.pgn, entry.id);
+    },
+    [runAnalysis]
+  );
+
+  const handleRenameSavedGame = useCallback((id: string, newTitle: string) => {
+    setSavedGames((prev) => persistSavedGames(renameSavedGame(prev, id, newTitle)));
+  }, []);
+
+  const handleDeleteSavedGame = useCallback((id: string) => {
+    setSavedGames((prev) => persistSavedGames(deleteSavedGame(prev, id)));
+    setActiveSavedGameId((prev) => (prev === id ? null : prev));
   }, []);
 
   const handlePastePgn = useCallback(
@@ -748,21 +893,65 @@ export default function App() {
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {(analysis || exploration) && (
-              <span className="hidden md:inline text-xs text-[#8E8B82] whitespace-nowrap mr-1">
+              <span className="hidden lg:inline text-xs text-[#8E8B82] whitespace-nowrap mr-1">
                 ← / → step · A arrow
               </span>
             )}
+            {canSaveCurrentGame && (
+              <button
+                type="button"
+                onClick={handleSaveCurrentGame}
+                aria-label={justSaved ? 'Saved to log' : 'Save game'}
+                data-testid="save-game-btn"
+                className={`px-2.5 sm:px-3 py-1.5 rounded text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#81B64C] ${
+                  justSaved
+                    ? 'bg-[#81B64C]/25 border border-[#81B64C]/50 text-[#B8F07A]'
+                    : 'bg-[#2A2824] hover:bg-[#35322D] text-[#E4E1D8]'
+                }`}
+              >
+                {justSaved ? (
+                  <BookmarkCheck className="w-3.5 h-3.5 text-[#9ED168]" />
+                ) : (
+                  <Bookmark className="w-3.5 h-3.5 text-[#9ED168]" />
+                )}
+                <span className="hidden sm:inline">
+                  {justSaved ? 'Saved' : 'Save Game'}
+                </span>
+                <span className="sm:hidden">{justSaved ? 'Saved' : 'Save'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setIsSavedLogOpen(true)}
+              aria-label={`Saved Games Log (${savedGames.length})`}
+              data-testid="open-saved-log-btn"
+              className="px-2.5 sm:px-3 py-1.5 rounded bg-[#2A2824] hover:bg-[#35322D] text-xs font-medium text-[#E4E1D8] flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#81B64C]"
+            >
+              <History className="w-3.5 h-3.5 text-[#D5A47D]" />
+              <span className="hidden sm:inline">
+                Saved Log
+                {savedGames.length > 0 ? ` (${savedGames.length})` : ''}
+              </span>
+              {savedGames.length > 0 && (
+                <span className="sm:hidden font-mono tabular-nums">
+                  {savedGames.length}
+                </span>
+              )}
+            </button>
             {(analysis || exploration) && (
               <button
                 type="button"
                 onClick={handleClear}
+                aria-label={analysis ? 'New Game' : 'Reset Board'}
                 data-testid="new-game-button"
-                className="px-3 py-1.5 rounded bg-[#2A2824] hover:bg-[#35322D] text-xs font-medium text-[#E4E1D8] flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#81B64C]"
+                className="px-2.5 sm:px-3 py-1.5 rounded bg-[#2A2824] hover:bg-[#35322D] text-xs font-medium text-[#E4E1D8] flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#81B64C]"
               >
                 <RotateCcw className="w-3.5 h-3.5 text-[#9C9990]" />
-                <span>{analysis ? 'New Game' : 'Reset Board'}</span>
+                <span className="hidden sm:inline">
+                  {analysis ? 'New Game' : 'Reset Board'}
+                </span>
               </button>
             )}
             <PWAInstallButton />
@@ -771,10 +960,10 @@ export default function App() {
               onClick={() => setIsSettingsOpen(true)}
               aria-label="Customize UI"
               data-testid="customize-ui-button"
-              className="px-3 py-1.5 rounded bg-[#2A2824] hover:bg-[#35322D] text-xs font-medium text-[#E4E1D8] flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#81B64C]"
+              className="px-2.5 sm:px-3 py-1.5 rounded bg-[#2A2824] hover:bg-[#35322D] text-xs font-medium text-[#E4E1D8] flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#81B64C]"
             >
               <SlidersHorizontal className="w-3.5 h-3.5 text-[#9ED168]" />
-              <span>Customize</span>
+              <span className="hidden sm:inline">Customize</span>
             </button>
           </div>
         </div>
@@ -908,33 +1097,104 @@ export default function App() {
                 )}
               </>
             ) : (
-              <section
-                aria-label="Get Started"
-                data-testid="empty-review-prompt"
-                className="rounded-md bg-[#22211E] border border-white/8 p-5 flex flex-col gap-2.5"
-              >
-                <div className="flex items-center gap-2.5">
-                  <span
-                    className="w-7 h-7 rounded bg-[#2C2A25] border border-white/10 flex items-center justify-center shrink-0"
-                    aria-hidden="true"
+              <>
+                <section
+                  aria-label="Get Started"
+                  data-testid="empty-review-prompt"
+                  className="rounded-md bg-[#22211E] border border-white/8 p-5 flex flex-col gap-2.5"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span
+                      className="w-7 h-7 rounded bg-[#2C2A25] border border-white/10 flex items-center justify-center shrink-0"
+                      aria-hidden="true"
+                    >
+                      <ClipboardPaste className="w-4 h-4 text-[#9ED168]" />
+                    </span>
+                    <h2 className="text-sm font-semibold text-[#F2F2EE]">
+                      Paste a PGN to analyze a game
+                    </h2>
+                  </div>
+                  <p className="text-xs text-[#B8B4AA] leading-relaxed">
+                    Paste any game PGN into the box above—or anywhere on this
+                    page—to load the game immediately. Built-in Stockfish 19
+                    NNUE evaluates every move right in your browser with move
+                    logos and Coach explanations.
+                  </p>
+                </section>
+
+                {savedGames.length > 0 && (
+                  <section
+                    aria-label="Recent Saved Games"
+                    data-testid="saved-games-preview"
+                    className="rounded-md bg-[#22211E] border border-white/8 p-3 flex flex-col gap-2"
                   >
-                    <ClipboardPaste className="w-4 h-4 text-[#9ED168]" />
-                  </span>
-                  <h2 className="text-sm font-semibold text-[#F2F2EE]">
-                    Paste a PGN to analyze a game
-                  </h2>
-                </div>
-                <p className="text-xs text-[#B8B4AA] leading-relaxed">
-                  Paste any game PGN into the box above—or anywhere on this
-                  page—to load the game immediately. Built-in Stockfish 19 NNUE
-                  evaluates every move right in your browser with move logos and
-                  Coach explanations.
-                </p>
-              </section>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <History className="w-3.5 h-3.5 text-[#D5A47D]" />
+                        <h2 className="text-xs font-semibold text-[#C8C5BC] tracking-wide">
+                          Saved Games Log
+                        </h2>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setIsSavedLogOpen(true)}
+                        className="text-[11px] font-medium text-[#9ED168] hover:text-[#B8F07A] transition-colors"
+                      >
+                        View all ({savedGames.length})
+                      </button>
+                    </div>
+
+                    <div className="flex flex-col divide-y divide-white/6 rounded bg-[#1B1A17] border border-white/6 overflow-hidden">
+                      {savedGames.slice(0, 3).map((entry) => (
+                        <div
+                          key={entry.id}
+                          className="px-2.5 py-2 flex items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="font-medium text-[#F2F2EE] truncate">
+                              {entry.title}
+                            </div>
+                            <div className="flex items-center gap-2 text-[11px] text-[#9C9990] truncate">
+                              <span className="font-mono text-[#D5A47D] shrink-0">
+                                {entry.opening.eco}
+                              </span>
+                              <span className="truncate">
+                                {entry.opening.name}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="shrink-0">
+                                {formatSavedDate(entry.savedAt)}
+                              </span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleLoadSavedGame(entry)}
+                            className="h-7 px-2.5 rounded bg-[#2A2824] hover:bg-[#35322D] text-[11px] font-medium text-[#A8E36B] flex items-center gap-1 shrink-0 transition-colors"
+                          >
+                            <FolderOpen className="w-3 h-3" />
+                            <span>Load</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </>
             )}
           </aside>
         </div>
       </main>
+
+      <SavedGamesDrawer
+        isOpen={isSavedLogOpen}
+        entries={savedGames}
+        activeSavedGameId={activeSavedGameId}
+        onLoadGame={handleLoadSavedGame}
+        onRenameGame={handleRenameSavedGame}
+        onDeleteGame={handleDeleteSavedGame}
+        onClose={() => setIsSavedLogOpen(false)}
+      />
 
       <UiSettingsPanel
         isOpen={isSettingsOpen}
